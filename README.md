@@ -9,7 +9,11 @@ Web estática (Astro + Preact + Tailwind) para llevar lo que debo y lo que me de
   En cada préstamo o pago puedes decir de qué cuenta sale o a cuál entra el dinero.
 - **Cuentas**: dónde tienes el dinero (Santander, BBVA, la compartida con un amigo…), con su saldo. Ahí entra o sale
   solo lo de las deudas que pase por ella (me devolvieron 300 → al Santander; pagué la cuota → desde el BBVA) y, además,
-  puedes añadir o quitar dinero sin que tenga que ver con ninguna deuda.
+  puedes añadir o quitar dinero sin que tenga que ver con ninguna deuda. Lo que aún no ha tocado el saldo (lo pagado
+  con la tarjeta de crédito, que se carga a fin de mes) se apunta como **pendiente**: va aparte, con lo que quedará
+  cuando se cobre. Lo pendiente va por **cargos** (una tarjeta, otra…), cada uno con su total; al llegar un cargo se
+  pasa al saldo con su fecha: uno a uno o el cargo entero, como un solo movimiento con la suma que se despliega para
+  ver lo que lo forma.
 - **Estadísticas**: cuánto llevas devuelto de cada lado (anillos), los pagos de cada mes (barras, últimos 12 meses),
   cómo ha cambiado lo pendiente (líneas, últimos 24), cuánto llevas de cada deuda y los mismos datos en una tabla.
   Al pasar por un mes se ven sus cifras; al pulsar una barra se elige ese mes.
@@ -50,13 +54,15 @@ Web estática (Astro + Preact + Tailwind) para llevar lo que debo y lo que me de
 |---|---|---|
 | 1 | CUENTA | Santander |
 | 2 | NOTAS | Compartida con Luis |
-| 3 | SALDO | fórmula: entradas − salidas |
-| 5 | FECHA | CONCEPTO, TIPO (`ENTRADA` o `SALIDA`), IMPORTE, NOTAS, DEUDA |
+| 3 | SALDO | fórmula: entradas − salidas (sin lo pendiente) |
+| 4 | PREVISTO | fórmula: el saldo contando lo pendiente |
+| 5 | FECHA | CONCEPTO, TIPO (`ENTRADA`, `SALIDA`, `ENTRADA PENDIENTE` o `SALIDA PENDIENTE`), IMPORTE, NOTAS, DEUDA, CARGO (de lo pendiente: «Visa»…; vacío = «Cargo pendiente») |
 | 6… | un movimiento por fila | |
 
 Las filas con DEUDA rellena son copia de los pagos y préstamos de las deudas que pasan por esa cuenta (para que el saldo
 cuadre en la hoja): la web las vuelve a escribir al guardar, así que se cambian en la deuda, no ahí. Si en la columna
-CUENTA de una deuda escribes a mano una cuenta que no existe, se crea.
+CUENTA de una deuda escribes a mano una cuenta que no existe, se crea. Debajo de una suma de pendientes van las filas
+que la forman, con TIPO `DETALLE SALIDA` o `DETALLE ENTRADA`: solo informan, no cuentan en el saldo.
 
 - Crear una deuda en la web crea su hoja; eliminarla, la borra; cambiarle el nombre o el motivo renombra la pestaña.
 - La web reconoce cada hoja por lo que tiene dentro (QUIÉN en A1 y LADO en A3; en las cuentas, CUENTA en A1 y SALDO en A3), no por el nombre de la pestaña: puedes

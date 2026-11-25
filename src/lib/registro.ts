@@ -15,8 +15,14 @@
 //                     1   CUENTA     Santander
 //                     2   NOTAS      Compartida con Luis
 //                     3   SALDO      =fórmula (entradas − salidas)
-//                     5   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  DEUDA      ← TIPO: ENTRADA | SALIDA
-//                     6…  un movimiento por fila
+//                     4   PREVISTO   =fórmula (el saldo contando también lo pendiente)
+//                     5   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  DEUDA  CARGO   ← TIPO: ENTRADA | SALIDA
+//                     6…  un movimiento por fila                               o ENTRADA/SALIDA PENDIENTE
+// Pendiente es lo que todavía no ha tocado el saldo (lo comprado con la tarjeta de crédito, que se carga a fin de mes):
+// va en la hoja con su TIPO acabado en «PENDIENTE», así la fórmula del SALDO no lo cuenta y la de PREVISTO sí.
+// Lo pendiente va por cargos (una tarjeta, otra…: columna CARGO). Al pasar un cargo al saldo queda un solo movimiento
+// con la suma (que se llama y queda marcado como el cargo) y, en las
+// filas de justo debajo, lo que lo forma, con TIPO «DETALLE SALIDA» o «DETALLE ENTRADA» (que ninguna fórmula cuenta).
 // En la hoja de una cuenta van sus movimientos propios (dinero que se añade o se quita sin más) y, copiados, los de
 // las deudas que pasan por ella (con DEUDA rellena), para que el saldo de la hoja cuadre. Al leer, las filas con DEUDA
 // se saltan: mandan los movimientos de la deuda, que dicen su cuenta en la columna CUENTA.
@@ -55,7 +61,19 @@ export interface MovCuenta {
   tipo: TipoCuenta;
   importe: number;
   notas: string;
+  /** todavía no ha tocado el saldo (una compra con tarjeta de crédito que se cargará a fin de mes) */
+  pendiente: boolean;
+  /** si es la suma de varios (lo pendiente que se pasó al saldo de una vez), los que lo forman; solo informativo */
+  detalle?: MovDetalle[];
+  /**
+   * El cargo pendiente al que pertenece (p. ej. la tarjeta: «Visa», «Mastercard»); vacío = el cargo sin nombre. Los
+   * pendientes del mismo cargo se pasan juntos al saldo, y la suma lo conserva (para poder devolverlos a pendientes).
+   */
+  grupo?: string;
 }
+
+/** Uno de los movimientos que forman una suma (ver `MovCuenta.detalle`). */
+export type MovDetalle = Pick<MovCuenta, 'fecha' | 'concepto' | 'tipo' | 'importe' | 'notas'>;
 
 export interface Cuenta {
   /** como el de las deudas: `hoja:<nombre>` al abrir, `nuevoId()` si es nueva */
@@ -95,9 +113,11 @@ export interface Datos {
 export const HOJA_AJUSTES = 'Ajustes';
 const CABECERA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'CUENTA'];
 const FICHA = ['QUIÉN', 'MOTIVO', 'LADO', 'PENDIENTE'];
-const CABECERA_CUENTA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA'];
+const CABECERA_CUENTA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA', 'CARGO'];
 const FICHA_CUENTA = ['CUENTA', 'NOTAS', 'SALDO'];
 const TIPO_CUENTA_HOJA: Record<TipoCuenta, string> = { entrada: 'ENTRADA', salida: 'SALIDA' };
+const PENDIENTE_HOJA = 'PENDIENTE';
+const tipoCuentaHoja = (m: { tipo: TipoCuenta; pendiente: boolean }) => TIPO_CUENTA_HOJA[m.tipo] + (m.pendiente ? ` ${PENDIENTE_HOJA}` : '');
 // en la hoja el tipo y el lado van en texto; los mismos que busca la fórmula (SUMIF … "PRÉSTAMO")
 const TIPO_HOJA: Record<Tipo, string> = { prestamo: 'PRÉSTAMO', pago: 'PAGO' };
 const LADO_HOJA: Record<Lado, string> = { debo: 'DEBO', meDeben: 'ME DEBEN' };
@@ -128,6 +148,11 @@ const TOP_CUENTA = 6;
 const SALDO: [number, number] = [3, 2];
 const r6 = (c: string) => rango(c, TOP_CUENTA);
 const FORMULA_SALDO = `of:=SUMIF(${r6('C')};"ENTRADA";${r6('D')})-SUMIF(${r6('C')};"SALIDA";${r6('D')})`;
+// lo previsto: el saldo y además lo pendiente (B4; las hojas de antes no tienen esta fila y se escribe al guardar)
+const PREVISTO: [number, number] = [4, 2];
+// (sin comodines en SUMIF: LibreOffice puede tenerlos desactivados)
+const sumif = (tipo: string) => `SUMIF(${r6('C')};"${tipo}";${r6('D')})`;
+const FORMULA_PREVISTO = `of:=${sumif('ENTRADA')}+${sumif('ENTRADA PENDIENTE')}-${sumif('SALIDA')}-${sumif('SALIDA PENDIENTE')}`;
 // nombre de pestaña: Google admite 100 caracteres; se deja en 60 para que se lea
 const LARGO_PESTANA = 60;
 
@@ -164,6 +189,16 @@ function fechaDe(v: CellValue): string {
 const tipoDe = (v: CellValue): Tipo => (/^(pag|pay|repa)/.test(norm(str(v))) ? 'pago' : 'prestamo');
 // «SALIDA» (o «gasto», «out…», «withdraw…» a mano); lo demás, entrada
 const tipoCuentaDe = (v: CellValue): TipoCuenta => (/^(sal|gast|out|with)/.test(norm(str(v))) ? 'salida' : 'entrada');
+// «… PENDIENTE» (o «pending»); a mano, «pendiente» a secas es una salida (lo normal: una compra con la tarjeta)
+const pendienteDe = (v: CellValue): boolean => /pend/.test(norm(str(v)));
+// «DETALLE SALIDA» / «DETALLE ENTRADA»: parte de la suma de la fila de encima
+const DETALLE_HOJA = 'DETALLE';
+const esDetalle = (v: CellValue): boolean => /^det/.test(norm(str(v)));
+function detalleDe(r: CellValue[]): MovDetalle {
+  const importe = num(r[3]);
+  const tipo: TipoCuenta = importe >= 0 && /(entr|\bin)/.test(norm(str(r[2]))) ? 'entrada' : 'salida';
+  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo, importe: Math.abs(importe), notas: str(r[4]) };
+}
 // «ME DEBEN» (o «owed…» a mano); lo demás, «DEBO»
 const ladoDe = (v: CellValue): Lado => (/^(me|owed)/.test(norm(str(v))) ? 'meDeben' : 'debo');
 
@@ -193,7 +228,9 @@ const movimientoDe = (r: CellValue[]): Movimiento => ({ fecha: fechaDe(r[0]), co
 // un importe negativo escrito a mano en una cuenta es una salida
 function movCuentaDe(r: CellValue[]): MovCuenta {
   const importe = num(r[3]);
-  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo: importe < 0 ? 'salida' : tipoCuentaDe(r[2]), importe: Math.abs(importe), notas: str(r[4]) };
+  const pendiente = pendienteDe(r[2]);
+  const tipo = importe < 0 ? 'salida' : pendiente && !/^(ent|in)/.test(norm(str(r[2]))) ? 'salida' : tipoCuentaDe(r[2]);
+  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo, importe: Math.abs(importe), notas: str(r[4]), pendiente, grupo: str(r[6]) };
 }
 
 let contador = 0;
@@ -231,7 +268,13 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
     } else if (a1 === 'cuenta' && norm(str(ficha[2][0])) === 'saldo') {
       const { rows, span } = rowsOf(sh, TOP_CUENTA, CABECERA_CUENTA.length);
       // las filas con DEUDA son copia de los movimientos de una deuda: se leen de la deuda
-      const c: Cuenta = { id: `hoja:${nombre}`, nombre: str(ficha[0][1]), notas: str(ficha[1][1]), movimientos: rows.filter(r => !str(r[5])).map(movCuentaDe) };
+      const c: Cuenta = { id: `hoja:${nombre}`, nombre: str(ficha[0][1]), notas: str(ficha[1][1]), movimientos: [] };
+      for (const r of rows.filter(r => !str(r[5]))) {
+        // un DETALLE va con el movimiento de encima; si no hay (escrito a mano), es un movimiento más
+        const ultimo = c.movimientos[c.movimientos.length - 1];
+        if (esDetalle(r[2]) && ultimo && !ultimo.pendiente) (ultimo.detalle ??= []).push(detalleDe(r));
+        else c.movimientos.push(esDetalle(r[2]) ? { ...detalleDe(r), pendiente: false } : movCuentaDe(r));
+      }
       cuentas.push(c);
       hojas.set(c.id, { hoja: nombre, firma: firmaCuenta(c), filas: span });
     } else if (a1 === 'quien' && b1 === 'motivo' && c1 === 'fecha') {
@@ -342,22 +385,32 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
 
   for (const c of datos.cuentas) {
     const movs = movimientosCuenta(c, datos.deudas);
-    if (movs.length > CAP) throw new Error(t.errores.maxFilas(c.nombre, CAP));
     const firma = firmaCuenta(c);
     const h = hojaDe(c.id, firma, limpiarPestana(`${CUENTA_PESTANA} · ${c.nombre}`), n => crearHojaCuenta(ods, n));
     const sh = ods.sheet(h.hoja);
     sh.writeRows(1, 2, [[c.nombre], [c.notas || null]]);
     sh.setFormula(...SALDO, FORMULA_SALDO, saldo(movs));
-    // los de una deuda llevan en DEUDA cuál es; si no tienen concepto, el tipo (PAGO, PRÉSTAMO)
-    const filas: CellValue[][] = movs.map(m => {
+    sh.write(PREVISTO[0], 1, 'PREVISTO');
+    sh.setStyle(PREVISTO[0], 1, 'md-cab');
+    sh.setStyle(...PREVISTO, 'md-eur');
+    sh.setFormula(...PREVISTO, FORMULA_PREVISTO, previsto(movs));
+    // las hojas de antes no tienen la columna CARGO en la cabecera
+    sh.write(FILA_CABECERA_CUENTA, CABECERA_CUENTA.length, CABECERA_CUENTA[CABECERA_CUENTA.length - 1]);
+    sh.setStyle(FILA_CABECERA_CUENTA, CABECERA_CUENTA.length, 'md-cab');
+    // los de una deuda llevan en DEUDA cuál es; si no tienen concepto, el tipo (PAGO, PRÉSTAMO); una suma, debajo, lo
+    // que la forma; lo pendiente y las sumas, su cargo
+    const filas: CellValue[][] = movs.flatMap(m => {
       const o = m.deuda && m.deuda.x.movimientos[m.deuda.i];
-      return [
-        d(m.fecha), m.concepto || (o ? TIPO_HOJA[o.tipo] : null), TIPO_CUENTA_HOJA[m.tipo], m.importe, m.notas || null,
+      return [[
+        d(m.fecha), m.concepto || (o ? TIPO_HOJA[o.tipo] : null), tipoCuentaHoja(m), m.importe, m.notas || null,
         m.deuda ? [LADO_PESTANA[m.deuda.x.lado], m.deuda.x.quien, m.deuda.x.motivo].filter(Boolean).join(' · ') : null,
-      ];
+        (m.pendiente || m.detalle?.length) && m.grupo ? m.grupo : null,
+      ], ...(m.detalle ?? []).map(x => [d(x.fecha), x.concepto || null, `${DETALLE_HOJA} ${TIPO_CUENTA_HOJA[x.tipo]}`, x.importe, x.notas || null, null, null])];
     });
+    if (filas.length > CAP) throw new Error(t.errores.maxFilas(c.nombre, CAP));
+    const ocupadas = filas.length;
     sh.writeRows(TOP_CUENTA, 1, rellenar(filas, h.filas, CABECERA_CUENTA.length));
-    registro.hojas.set(c.id, { hoja: h.hoja, firma, filas: movs.length });
+    registro.hojas.set(c.id, { hoja: h.hoja, firma, filas: ocupadas });
   }
 
   return ods.toBytes();
@@ -399,7 +452,7 @@ function crearHojaDeuda(ods: OdsDocument, nombre: string): OdsSheet {
 function crearHojaCuenta(ods: OdsDocument, nombre: string): OdsSheet {
   const sh = ods.addSheet(nombre, [
     { columna: 'md-co-fecha', celda: 'md-fecha' }, { columna: 'md-co-ancha' }, { columna: 'md-co-media' },
-    { columna: 'md-co-media', celda: 'md-eur' }, { columna: 'md-co-ancha' }, { columna: 'md-co-ancha' },
+    { columna: 'md-co-media', celda: 'md-eur' }, { columna: 'md-co-ancha' }, { columna: 'md-co-ancha' }, { columna: 'md-co-media' },
   ]);
   sh.writeRows(1, 1, FICHA_CUENTA.map(f => [f]));
   sh.writeRows(FILA_CABECERA_CUENTA, 1, [CABECERA_CUENTA]);
@@ -482,14 +535,34 @@ export interface MovEnCuenta extends MovCuenta {
 export function movimientosCuenta(c: Cuenta, deudas: Deuda[]): MovEnCuenta[] {
   const propios = c.movimientos.map((m, i): MovEnCuenta => ({ ...m, propio: i, deuda: null }));
   const deDeudas = deudas.flatMap(x => x.movimientos.flatMap((m, i): MovEnCuenta[] => (m.cuenta === c.id
-    ? [{ fecha: m.fecha, concepto: m.concepto, tipo: tipoEnCuenta(x.lado, m.tipo), importe: m.importe, notas: m.notas, propio: null, deuda: { x, i } }]
+    ? [{ fecha: m.fecha, concepto: m.concepto, tipo: tipoEnCuenta(x.lado, m.tipo), importe: m.importe, notas: m.notas, pendiente: false, propio: null, deuda: { x, i } }]
     : [])));
   return porFecha([...propios, ...deDeudas]);
 }
 
-/** Entradas menos salidas. */
-export const saldo = (movs: { tipo: TipoCuenta; importe: number }[]): number =>
-  round2(movs.reduce((s, m) => s + (m.tipo === 'salida' ? -m.importe : m.importe), 0));
+type ConTipo = { tipo: TipoCuenta; importe: number; pendiente?: boolean };
+const sumaCuenta = (movs: ConTipo[]): number => round2(movs.reduce((s, m) => s + (m.tipo === 'salida' ? -m.importe : m.importe), 0));
+
+/** Entradas menos salidas, sin lo pendiente. */
+export const saldo = (movs: ConTipo[]): number => sumaCuenta(movs.filter(m => !m.pendiente));
+
+/**
+ * Junta movimientos pendientes en uno solo, ya en el saldo, con la suma (salida si sale más de lo que entra) y, dentro,
+ * los que lo forman.
+ */
+export function juntar(movs: MovCuenta[], fecha: string, concepto: string, grupo = ''): MovCuenta {
+  const total = sumaCuenta(movs);
+  return {
+    fecha, concepto, tipo: total < 0 ? 'salida' : 'entrada', importe: Math.abs(total), notas: '', pendiente: false, grupo,
+    detalle: porFecha(movs.flatMap(m => m.detalle ?? [{ fecha: m.fecha, concepto: m.concepto, tipo: m.tipo, importe: m.importe, notas: m.notas }])),
+  };
+}
+
+/** Solo lo pendiente (negativo si lo que va a salir es más que lo que va a entrar). */
+export const pendienteCuenta = (movs: ConTipo[]): number => sumaCuenta(movs.filter(m => m.pendiente));
+
+/** El saldo que quedará cuando se cobre (o pague) lo pendiente. */
+export const previsto = (movs: ConTipo[]): number => sumaCuenta(movs);
 
 /** El nombre de una cuenta sin mayúsculas ni tildes: dos cuentas no pueden llamarse igual (no se sabría cuál es cuál). */
 export const claveCuenta = (nombre: string): string => norm(nombre.trim());

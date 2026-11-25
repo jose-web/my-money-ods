@@ -234,6 +234,27 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
       + (deDeudas ? ` ${deDeudas === 1 ? 'El pago o préstamo de tus deudas que pasaba por ella se queda' : `Los ${deDeudas} pagos o préstamos de tus deudas que pasaban por ella se quedan`}, pero sin cuenta.` : ''),
     confirmarEliminarMov: (nombre: string, importe: string) => `¿Eliminar «${nombre}» (${importe})?`,
     negativo: 'En números rojos',
+    apuntarPendiente: 'Apuntar pendiente',
+    pendientes: 'Pendientes',
+    pendientesNota: 'Lo que todavía no ha tocado el saldo, como lo pagado con una tarjeta de crédito que se carga a fin de mes. '
+      + 'Cada cargo (una tarjeta, otra…) lleva su total; cuando llegue, pásalo al saldo de una vez.',
+    esPendiente: 'Pendiente: todavía no ha tocado el saldo (p. ej. una compra con tarjeta de crédito)',
+    conceptoPendiente: 'Entrada de cine',
+    pendienteDe: (importe: string) => `${importe} pendiente`,
+    quedara: (importe: string) => `Cuando se cobre lo pendiente: ${importe}`,
+    pasar: 'Pasar al saldo',
+    pasarCargo: 'Pasar el cargo al saldo',
+    cargo: 'Cargo',
+    cargoNota: 'Por ejemplo, el nombre de la tarjeta. Los pendientes del mismo cargo se pasan juntos al saldo.',
+    apuntarAqui: 'Apuntar aquí',
+    pasarTitulo: (n: number) => (n === 1 ? 'Pasar al saldo' : `Pasar ${n} pendientes al saldo`),
+    fechaCargo: 'Fecha del cargo',
+    pasarNota: (importe: string) => `Se apuntará ${importe} en el saldo con esta fecha.`,
+    pasarNotaJunto: (importe: string, n: number) => `Se apuntará en el saldo un solo movimiento de ${importe}; dentro podrás ver los ${n} que lo forman.`,
+    cargoConcepto: 'Cargo pendiente',
+    verDetalle: (n: number) => `${n} movimientos`,
+    detalleNota: 'Lo que forma esta suma (solo para consultarlo: no cuenta aparte en el saldo).',
+    devolverPendientes: 'Volver a pendientes',
   },
 
   resumen: {
@@ -260,8 +281,8 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     idiomaNota: 'Se guarda en el archivo (fila IDIOMA de Ajustes). Sus hojas y columnas siguen en español.',
     ayudaHoja: 'En Hojas de cálculo de Google cada deuda es una pestaña. Arriba van QUIÉN, MOTIVO, LADO («DEBO» o «ME DEBEN») y '
       + 'PENDIENTE (se calcula solo); desde la fila 7, un movimiento por fila: FECHA, CONCEPTO, TIPO («PRÉSTAMO» o «PAGO»), IMPORTE, '
-      + 'NOTAS y CUENTA. Cada cuenta es otra pestaña: CUENTA, NOTAS y SALDO arriba y, desde la fila 6, sus movimientos (TIPO «ENTRADA» '
-      + 'o «SALIDA»); las filas con DEUDA son copia de los pagos y préstamos de tus deudas, y se cambian en la deuda. Puedes cambiar los datos y el nombre de la pestaña a mano, pero no muevas esas celdas ni el orden de las columnas.',
+      + 'NOTAS y CUENTA. Cada cuenta es otra pestaña: CUENTA, NOTAS, SALDO y PREVISTO (con lo pendiente) arriba y, desde la fila 6, sus movimientos (TIPO «ENTRADA» '
+      + 'o «SALIDA», con « PENDIENTE» detrás si aún no ha tocado el saldo; «DETALLE …» debajo de una suma dice lo que la forma; CARGO, de qué cargo pendiente es); las filas con DEUDA son copia de los pagos y préstamos de tus deudas, y se cambian en la deuda. Puedes cambiar los datos y el nombre de la pestaña a mano, pero no muevas esas celdas ni el orden de las columnas.',
   },
 
   elegirDrive: {
@@ -406,7 +427,8 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     prestamo: 'préstamo',
     pago: 'pago',
     cuentas: 'CUENTAS (dinero que tiene el usuario):',
-    cuenta: (nombre: string, saldo: string, notas: string) => `- ${nombre}${notas ? ` (${notas})` : ''}: saldo ${saldo}.`,
+    cuenta: (nombre: string, saldo: string, notas: string, pendiente: string, previsto: string) => `- ${nombre}${notas ? ` (${notas})` : ''}: saldo ${saldo}`
+      + (pendiente ? `; pendiente ${pendiente} (todavía no está en el saldo; cuando se cobre, quedará ${previsto})` : '') + '.',
     totales: (debo: string, meDeben: string, balance: string) => `TOTALES: debo ${debo}; me deben ${meDeben}; balance (me deben − debo) ${balance}.`,
   },
 
@@ -652,6 +674,27 @@ To restore it, download the attached file and open it in the web app or LibreOff
       + (deDeudas ? ` ${deDeudas === 1 ? 'The debt payment or loan that went through it stays' : `The ${deDeudas} debt payments or loans that went through it stay`}, but with no account.` : ''),
     confirmarEliminarMov: (nombre: string, importe: string) => `Delete “${nombre}” (${importe})?`,
     negativo: 'Overdrawn',
+    apuntarPendiente: 'Add pending',
+    pendientes: 'Pending',
+    pendientesNota: 'What hasn’t hit the balance yet, like purchases with a credit card that is charged at the end of the month. '
+      + 'Each charge (one card, another…) has its own total; when it comes through, move it to the balance in one go.',
+    esPendiente: 'Pending: it hasn’t hit the balance yet (e.g. a credit card purchase)',
+    conceptoPendiente: 'Cinema ticket',
+    pendienteDe: (importe: string) => `${importe} pending`,
+    quedara: (importe: string) => `Once pending clears: ${importe}`,
+    pasar: 'Move to balance',
+    pasarCargo: 'Move charge to balance',
+    cargo: 'Charge',
+    cargoNota: 'For example, the card’s name. Pending entries with the same charge are moved to the balance together.',
+    apuntarAqui: 'Add here',
+    pasarTitulo: (n: number) => (n === 1 ? 'Move to balance' : `Move ${n} pending entries to balance`),
+    fechaCargo: 'Date charged',
+    pasarNota: (importe: string) => `${importe} will be recorded in the balance on this date.`,
+    pasarNotaJunto: (importe: string, n: number) => `A single ${importe} entry will be recorded in the balance; inside you’ll see the ${n} that make it up.`,
+    cargoConcepto: 'Pending charge',
+    verDetalle: (n: number) => `${n} entries`,
+    detalleNota: 'What makes up this total (for reference only: it doesn’t count separately in the balance).',
+    devolverPendientes: 'Back to pending',
   },
 
   resumen: {
@@ -679,7 +722,7 @@ To restore it, download the attached file and open it in the web app or LibreOff
     ayudaHoja: 'In Google Sheets each debt is a tab. At the top are QUIÉN (who), MOTIVO (reason), LADO («DEBO» I owe or «ME DEBEN» '
       + 'owed to me) and PENDIENTE (outstanding, calculated by itself); from row 7, one entry per row: FECHA (date), CONCEPTO (description), '
       + 'TIPO («PRÉSTAMO» loan or «PAGO» payment), IMPORTE (amount), NOTAS (notes) and CUENTA (account). Each account is another tab: '
-      + 'CUENTA, NOTAS and SALDO (balance) at the top and, from row 6, its entries (TIPO «ENTRADA» in or «SALIDA» out); rows with DEUDA '
+      + 'CUENTA, NOTAS, SALDO (balance) and PREVISTO (with pending) at the top and, from row 6, its entries (TIPO «ENTRADA» in or «SALIDA» out, followed by « PENDIENTE» if it hasn’t hit the balance yet; «DETALLE …» under a total shows what makes it up; CARGO, which pending charge it belongs to); rows with DEUDA '
       + 'are copies of your debts’ payments and loans, and are changed in the debt. You can edit the data and rename the tab by hand, '
       + 'but don’t move those cells or reorder the columns.',
   },
@@ -823,7 +866,8 @@ To restore it, download the attached file and open it in the web app or LibreOff
     prestamo: 'loan',
     pago: 'payment',
     cuentas: 'ACCOUNTS (money the user has):',
-    cuenta: (nombre: string, saldo: string, notas: string) => `- ${nombre}${notas ? ` (${notas})` : ''}: balance ${saldo}.`,
+    cuenta: (nombre: string, saldo: string, notas: string, pendiente: string, previsto: string) => `- ${nombre}${notas ? ` (${notas})` : ''}: balance ${saldo}`
+      + (pendiente ? `; pending ${pendiente} (not in the balance yet; once it clears, it will be ${previsto})` : '') + '.',
     totales: (debo: string, meDeben: string, balance: string) => `TOTALS: I owe ${debo}; I’m owed ${meDeben}; balance (owed to me − I owe) ${balance}.`,
   },
 

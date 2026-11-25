@@ -80,6 +80,22 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
     préstamos de deudas sin cuenta. Un pago nuevo propone la cuenta del último del mismo tipo de esa deuda.
   - Lectura a mano: TIPO que empiece por «sal», «gast», «out» o «with» = salida; importe negativo = salida.
   - Las cuentas salen en el Resumen y en los datos de la IA. Estadísticas y el filtro por mes no las tienen en cuenta.
+  - **Pendientes** (lo pidió el usuario: compras con la tarjeta de crédito que se cargan a fin de mes): `MovCuenta.pendiente`.
+    No cuentan en `saldo`; `pendienteCuenta` y `previsto` (saldo + pendiente). En la hoja, TIPO «SALIDA PENDIENTE» /
+    «ENTRADA PENDIENTE» (así la fórmula del SALDO no los cuenta) y fila 4 PREVISTO con fórmula de cuatro SUMIF (sin
+    comodines: LibreOffice puede tenerlos desactivados); se escribe en cada guardado, también en hojas de antes.
+    Comprobado con LibreOffice que SALDO y PREVISTO calculan solos. A mano, «pendiente» a secas = salida pendiente.
+    En la web: sección propia en la cuenta, «Pasar al saldo» (uno o todos) con la fecha del cargo, que pasa a ser su fecha.
+    Solo los movimientos propios pueden estar pendientes, no los de las deudas.
+  - **Varios cargos pendientes por cuenta** (lo pidió el usuario: varias tarjetas, cada una con su total):
+    `MovCuenta.grupo` (columna G, CARGO; vacío = «Cargo pendiente», que es lo que sale en pantalla). La sección de
+    pendientes va por cargos (juntados sin mayúsculas ni tildes), cada uno con su total, «Apuntar aquí» y «Pasar el
+    cargo al saldo». Al apuntar, el campo Cargo propone los de la cuenta.
+  - **«Pasar el cargo al saldo» junta** (lo pidió el usuario): un solo movimiento con la suma neta (`juntar`; concepto
+    editable, por defecto el nombre del cargo) que guarda su `grupo`, y `MovCuenta.detalle` con lo que lo forma, que se
+    despliega en la lista; «Volver a pendientes» lo deshace y los devuelve a su cargo. Pasar uno solo no junta. En la hoja, el detalle va en las filas de justo
+    debajo con TIPO «DETALLE SALIDA/ENTRADA» (ninguna fórmula lo cuenta; comprobado con LibreOffice); al leer, cada
+    DETALLE va con el movimiento de encima (si no hay, es un movimiento normal).
 - Lectura tolerante a lo editado a mano en Hojas de cálculo: fechas como texto (`7/10/26`), importes como texto
   (`12,50 €`), TIPO que empiece por «pag» = pago, lo demás préstamo.
 - **Acceso a Drive igual que Celestina** (elegido por el usuario frente al Google Picker): permiso `drive.file`, la
@@ -150,7 +166,8 @@ por deuda.
 Cuentas (2026-11-26): el test cubre hojas, fórmula del saldo, copias de las deudas, ida y vuelta, renombrar, borrar,
 doble guardado y lo escrito a mano; recorrido en Chrome headless a 1280 y 390 px (crear cuentas, deuda que entra en el
 BBVA, pago desde él, préstamo y devolución por el Santander, quitar dinero, «Ver deuda», resumen, descarga, borrar una
-cuenta) sin errores de consola ni scroll horizontal.
+cuenta) sin errores de consola ni scroll horizontal. Pendientes: test (saldo, previsto, hoja, lectura a mano, IA) y
+recorrido (apuntar dos, ver saldo y previsto, resumen, pasar todo al saldo con fecha) a 1280 y 390 px.
 
 ## Pendiente / ideas
 

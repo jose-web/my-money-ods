@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 Object.assign(globalThis, { DOMParser, XMLSerializer });
-const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe, movimientosCuenta, saldo, tipoEnCuenta } = await import('../src/lib/registro.ts');
+const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe, movimientosCuenta, saldo, tipoEnCuenta, pendienteCuenta, previsto, juntar } = await import('../src/lib/registro.ts');
 const { OdsDocument } = await import('../src/lib/ods.ts');
 const i18n = await import('../src/lib/i18n.ts');
 const { setIdioma } = i18n;
@@ -120,8 +120,8 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
   ['entrada', 'salida', 'salida', 'entrada']);
 {
   const { registro: r, datos: dd } = await abrir(readFileSync('public/plantilla.ods'));
-  const santander: Cuenta = { id: nuevoId(), nombre: 'Santander', notas: '', movimientos: [{ fecha: '2026-01-01', concepto: 'Saldo inicial', tipo: 'entrada', importe: 1000, notas: '' }] };
-  const bbva: Cuenta = { id: nuevoId(), nombre: 'BBVA', notas: 'Compartida con Luis', movimientos: [{ fecha: '2026-03-05', concepto: 'Súper', tipo: 'salida', importe: 50, notas: '' }] };
+  const santander: Cuenta = { id: nuevoId(), nombre: 'Santander', notas: '', movimientos: [{ fecha: '2026-01-01', concepto: 'Saldo inicial', tipo: 'entrada', importe: 1000, notas: '', pendiente: false }] };
+  const bbva: Cuenta = { id: nuevoId(), nombre: 'BBVA', notas: 'Compartida con Luis', movimientos: [{ fecha: '2026-03-05', concepto: 'Súper', tipo: 'salida', importe: 50, notas: '', pendiente: false }] };
   dd.cuentas.push(santander, bbva);
   dd.deudas.push(
     deuda('debo', 'Banco', 'Casa', [mov('2026-01-01', 'prestamo', 5000, '', bbva.id), mov('2026-02-01', 'pago', 200, 'Cuota', bbva.id), mov('2026-03-01', 'pago', 200)]),
@@ -142,7 +142,7 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
   ]);
   assert.equal(dc.sheet('Debo · Banco · Casa').read(8, 6), 'BBVA');
   const xc = await (await JSZip.loadAsync(readFileSync(out))).file('content.xml')!.async('string');
-  assert.equal(xc.split('table:formula="of:=SUMIF([.C6:').length - 1, 2, 'el saldo de cada cuenta es una fórmula');
+  assert.equal(xc.split('table:formula="of:=SUMIF([.C6:').length - 1, 4, 'el saldo y lo previsto de cada cuenta son fórmulas');
   // se lee igual: las copias de las deudas no se duplican en la cuenta, y cada pago sabe su cuenta
   assert.deepEqual(cu.datos.cuentas.map(c => [c.nombre, c.notas, c.movimientos.length, saldo(movimientosCuenta(c, cu.datos.deudas))]),
     [['Santander', '', 1, 900], ['BBVA', 'Compartida con Luis', 1, 4750]]);
@@ -169,6 +169,64 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
   am.datos.cuentas = am.datos.cuentas.filter(c => c.nombre !== 'BBVA común');
   const dc3 = await OdsDocument.open(await guardar(am.registro, am.datos));
   assert.deepEqual(dc3.sheetNames(), ['Ajustes', 'Debo · Banco · Casa', 'Me deben · Prima · Viaje', 'Cuenta · Santander', 'Cuenta · Caja']);
+  // pendientes (la tarjeta de crédito): no cuentan en el saldo, sí en lo previsto; en la hoja, TIPO «… PENDIENTE»
+  const tarjeta: Cuenta = { id: nuevoId(), nombre: 'Tarjeta', notas: '', movimientos: [
+    { fecha: '2026-05-01', concepto: 'Saldo inicial', tipo: 'entrada', importe: 100, notas: '', pendiente: false },
+    { fecha: '2026-05-03', concepto: 'Coca-Cola', tipo: 'salida', importe: 2.5, notas: '', pendiente: true },
+    { fecha: '2026-05-04', concepto: 'Cine', tipo: 'salida', importe: 9, notas: '', pendiente: true },
+  ] };
+  am.datos.cuentas.push(tarjeta);
+  const mt = movimientosCuenta(tarjeta, am.datos.deudas);
+  assert.deepEqual([saldo(mt), pendienteCuenta(mt), previsto(mt)], [100, -11.5, 88.5]);
+  const dt = await OdsDocument.open(await guardar(am.registro, am.datos));
+  const ht = dt.sheet('Cuenta · Tarjeta');
+  assert.deepEqual(ht.readRows(3, 1, 2, 2), [['SALDO', 100], ['PREVISTO', 88.5]]);
+  assert.equal(ht.read(7, 3), 'SALIDA PENDIENTE');
+  // a mano: «pendiente» a secas es una salida pendiente; «entrada pendiente», una entrada
+  ht.writeRows(9, 1, [['2026-05-05', 'Bizum', 'entrada pendiente', 20, null, null], ['2026-05-06', 'Bar', 'Pendiente', 4, null, null]]);
+  const lt = (await abrir(await dt.toBytes())).datos.cuentas.find(c => c.nombre === 'Tarjeta')!;
+  assert.deepEqual(lt.movimientos.map(m => [m.concepto, m.tipo, m.pendiente]), [
+    ['Saldo inicial', 'entrada', false], ['Coca-Cola', 'salida', true], ['Cine', 'salida', true], ['Bizum', 'entrada', true], ['Bar', 'salida', true]]);
+  assert.equal(previsto(lt.movimientos), 100 - 2.5 - 9 + 20 - 4);
+  assert.ok(textoDatos(am.datos, '2026-05-01').replace(/\s/g, ' ').includes('- Tarjeta: saldo 100,00 €; pendiente -11,50 € (todavía no está en el saldo; cuando se cobre, quedará 88,50 €)'));
+  // pasar todo lo pendiente de una vez: un solo movimiento con la suma y, dentro, lo que la forma; en la hoja, el
+  // detalle va debajo con TIPO «DETALLE …», que no cuenta en el saldo
+  const lo = (await abrir(await dt.toBytes()));
+  const tj = lo.datos.cuentas.find(c => c.nombre === 'Tarjeta')!;
+  const [inicial, ...pend] = tj.movimientos;
+  const suma = juntar(pend, '2026-05-31', 'Cargo de la tarjeta');
+  assert.deepEqual([suma.tipo, suma.importe, suma.pendiente, suma.detalle!.length], ['entrada', 4.5, false, 4]);
+  assert.equal(juntar(pend.slice(0, 2), '2026-05-31', 'X').tipo, 'salida');
+  tj.movimientos = [inicial, suma, { fecha: '2026-06-01', concepto: 'Pan', tipo: 'salida', importe: 1, notas: '', pendiente: false }];
+  const dj = await OdsDocument.open(await guardar(lo.registro, lo.datos));
+  const hj = dj.sheet('Cuenta · Tarjeta');
+  assert.deepEqual(hj.readRows(3, 1, 2, 2), [['SALDO', 103.5], ['PREVISTO', 103.5]]);
+  assert.deepEqual(hj.readRows(7, 2, 3, 6).map(f => f.slice(0, 2)), [
+    ['Cargo de la tarjeta', 'ENTRADA'], ['Coca-Cola', 'DETALLE SALIDA'], ['Cine', 'DETALLE SALIDA'], ['Bizum', 'DETALLE ENTRADA'],
+    ['Bar', 'DETALLE SALIDA'], ['Pan', 'SALIDA']]);
+  assert.equal(hj.read(13, 1), null, 'no quedan filas de antes');
+  const lj = (await abrir(await dj.toBytes())).datos.cuentas.find(c => c.nombre === 'Tarjeta')!;
+  assert.deepEqual(lj.movimientos.map(m => [m.concepto, m.detalle?.length ?? 0]), [['Saldo inicial', 0], ['Cargo de la tarjeta', 4], ['Pan', 0]]);
+  assert.deepEqual(lj.movimientos[1].detalle![3], { fecha: '2026-05-06', concepto: 'Bar', tipo: 'salida', importe: 4, notas: '' });
+  assert.equal(saldo(lj.movimientos), 103.5);
+  // varios cargos pendientes (una tarjeta, otra): cada pendiente dice el suyo en la columna CARGO, y la suma lo conserva
+  lj.movimientos.push(
+    { fecha: '2026-06-02', concepto: 'Gasolina', tipo: 'salida', importe: 40, notas: '', pendiente: true, grupo: 'Visa' },
+    { fecha: '2026-06-03', concepto: 'Libro', tipo: 'salida', importe: 15, notas: '', pendiente: true, grupo: 'Mastercard' },
+    { fecha: '2026-06-04', concepto: 'Cena', tipo: 'salida', importe: 25, notas: '', pendiente: true, grupo: 'Visa' },
+  );
+  const visa = juntar(lj.movimientos.filter(m => m.grupo === 'Visa'), '2026-06-30', 'Visa', 'Visa');
+  assert.deepEqual([visa.importe, visa.tipo, visa.grupo], [65, 'salida', 'Visa']);
+  const lr = await abrir(await dj.toBytes());
+  const tr = lr.datos.cuentas.find(c => c.nombre === 'Tarjeta')!;
+  tr.movimientos = [...lj.movimientos.filter(m => m.grupo !== 'Visa'), visa];
+  const dg = await OdsDocument.open(await guardar(lr.registro, lr.datos));
+  const hg = dg.sheet('Cuenta · Tarjeta');
+  assert.equal(hg.read(5, 7), 'CARGO');
+  const lg = (await abrir(await dg.toBytes())).datos.cuentas.find(c => c.nombre === 'Tarjeta')!;
+  assert.deepEqual(lg.movimientos.map(m => [m.concepto, m.pendiente, m.grupo, m.detalle?.length ?? 0]), [
+    ['Saldo inicial', false, '', 0], ['Cargo de la tarjeta', false, '', 4], ['Pan', false, '', 0], ['Libro', true, 'Mastercard', 0], ['Visa', false, 'Visa', 2]]);
+  assert.deepEqual([saldo(lg.movimientos), pendienteCuenta(lg.movimientos)], [103.5 - 65, -15]);
   // la IA ve las cuentas
   assert.ok(textoDatos(am.datos, '2026-05-01').includes('- Santander: saldo'), textoDatos(am.datos, '2026-05-01'));
 }

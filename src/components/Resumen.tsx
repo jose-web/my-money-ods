@@ -1,7 +1,7 @@
 // src/components/Resumen.tsx
 // Portada: cuánto debo, cuánto me deben y la diferencia; debajo, cada deuda pendiente de los dos lados y, si hay
 // cuentas, lo que tiene cada una.
-import { cifras, movimientosCuenta, round2, saldo, type Datos, type Deuda, type Lado } from '../lib/registro.ts';
+import { cifras, movimientosCuenta, pendienteCuenta, round2, saldo, type Datos, type Deuda, type Lado } from '../lib/registro.ts';
 import { eur, mesAnio } from '../lib/format.ts';
 import { estimar } from '../lib/estimacion.ts';
 import { hoy } from '../lib/registro.ts';
@@ -30,7 +30,10 @@ export function Resumen({ datos, onIr, onIrCuenta }: Props) {
   const tDebo = total(debo);
   const tMeDeben = total(meDeben);
   const neto = round2(tMeDeben - tDebo);
-  const cuentas = datos.cuentas.map(c => ({ c, saldo: saldo(movimientosCuenta(c, datos.deudas)) }));
+  const cuentas = datos.cuentas.map(c => {
+    const movs = movimientosCuenta(c, datos.deudas);
+    return { c, saldo: saldo(movs), pendiente: pendienteCuenta(movs) };
+  });
   const tCuentas = round2(cuentas.reduce((s, x) => s + x.saldo, 0));
 
   const columna = (lado: Lado, ds: ConPendiente[], total: number) => {
@@ -98,11 +101,16 @@ export function Resumen({ datos, onIr, onIrCuenta }: Props) {
             <button class="cursor-pointer text-[13px] font-semibold text-muted hover:text-ink" onClick={() => onIrCuenta(null)}>{t.resumen.verCuentas}</button>
           </div>
           <ul class="grid grid-cols-3 gap-x-5 gap-y-1 tablet:grid-cols-2 movil:grid-cols-1">
-            {cuentas.map(({ c, saldo }) => (
+            {cuentas.map(({ c, saldo, pendiente }) => (
               <li key={c.id}>
-                <button class="flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-lg px-2 py-2 text-left text-[13px] hover:bg-field" onClick={() => onIrCuenta(c.id)}>
+                <button class="grid w-full cursor-pointer grid-cols-[1fr_auto] items-baseline gap-x-3 rounded-lg px-2 py-2 text-left text-[13px] hover:bg-field" onClick={() => onIrCuenta(c.id)}>
                   <span class="min-w-0 truncate"><b>{c.nombre}</b>{c.notas && <span class="text-muted"> · {c.notas}</span>}</span>
                   <span class={`font-semibold whitespace-nowrap tabular-nums ${saldo < 0 ? 'text-danger' : ''}`}>{eur(saldo)}</span>
+                  {pendiente !== 0 && (
+                    <span class="col-span-2 text-right text-[11.5px] text-muted tabular-nums">
+                      {t.cuentas.pendienteDe(`${pendiente > 0 ? '+' : '−'}${eur(Math.abs(pendiente))}`)}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}

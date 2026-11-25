@@ -1,7 +1,7 @@
 // src/lib/contexto.ts
 // Los datos en texto, para dárselos a la IA (el chat y la explicación de las estimaciones), y la estimación de una
 // deuda en una frase, que usan tanto la pantalla como la IA.
-import { cifras, movimientosCuenta, porFecha, round2, saldo, type Datos, type Deuda, type Lado } from './registro.ts';
+import { cifras, movimientosCuenta, pendienteCuenta, porFecha, previsto, round2, saldo, type Datos, type Deuda, type Lado } from './registro.ts';
 import { demasiadoLejos, estimar, type Estimacion } from './estimacion.ts';
 import { eur, fecha, mesAnio } from './format.ts';
 import { t } from './i18n.ts';
@@ -51,7 +51,11 @@ export function textoDatos(datos: Datos, hoy: string, maxMovs = Infinity): strin
     return [titulo, ...(ds.length ? ds.map(x => textoDeuda(x, hoy, maxMovs)) : [t.ia.ninguna])].join('\n');
   };
   const total = (l: Lado) => round2(lado(l).reduce((s, x) => s + Math.max(0, cifras(x).pendiente), 0));
-  const cuentas = datos.cuentas.map(c => t.ia.cuenta(c.nombre, eur(saldo(movimientosCuenta(c, datos.deudas))), c.notas));
+  const cuentas = datos.cuentas.map(c => {
+    const movs = movimientosCuenta(c, datos.deudas);
+    const p = pendienteCuenta(movs);
+    return t.ia.cuenta(c.nombre, eur(saldo(movs)), c.notas, p ? eur(p) : '', eur(previsto(movs)));
+  });
   return [
     t.ia.hoy(fecha(hoy)),
     bloque('debo', t.ia.debo),

@@ -3,7 +3,7 @@
 // las vacaciones…) con lo que queda de cada una y, al abrir una, sus préstamos y pagos con lo que quedaba después
 // de cada uno. Todo se edita en modales. Cada deuda es una hoja del archivo (ver src/lib/registro.ts).
 import { useState } from 'preact/hooks';
-import { cifras, claveDeuda, hoy, mesDe, mesesCon, nuevoId, porFecha, round2, totalesDe, type Deuda, type Lado, type Movimiento, type Tipo } from '../lib/registro.ts';
+import { cifras, claveDeuda, hoy, mesDe, mesesCon, nuevoId, porFecha, round2, tipoEnCuenta, totalesDe, type Cuenta, type Deuda, type Lado, type Movimiento, type Tipo } from '../lib/registro.ts';
 import { eur, fecha, mayuscula, mesAnio, numeroEditable, parseNum } from '../lib/format.ts';
 import { estimar } from '../lib/estimacion.ts';
 import { detalleEstimacion, fraseEstimacion, textoDeuda } from '../lib/contexto.ts';
@@ -20,6 +20,8 @@ interface Props {
   /** todas las deudas, de los dos lados: este componente solo enseña y cambia las de `lado` */
   deudas: Deuda[];
   onChange(deudas: Deuda[]): void;
+  /** las cuentas, para decir de cuál sale o a cuál entra el dinero de cada movimiento */
+  cuentas: Cuenta[];
   /** la deuda abierta (su id) o null para ver la lista; lo lleva App para que el resumen pueda abrir una */
   abierta: string | null;
   onAbrir(id: string | null): void;
@@ -36,6 +38,7 @@ interface EdicionDeuda {
   importe: string;
   fecha: string;
   notas: string;
+  cuenta: string;
 }
 
 /** Movimiento abierto en el modal: `i` es su posición en la deuda abierta, o -1 si es nuevo. */
@@ -67,7 +70,7 @@ function Progreso({ prestado, pagado }: { prestado: number; pagado: number }) {
   );
 }
 
-export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }: Props) {
+export function Deudas({ lado, deudas, onChange, cuentas, abierta, onAbrir, mes, onMes }: Props) {
   const [deuda, setDeuda] = useState<EdicionDeuda | null>(null);
   const [mov, setMov] = useState<EdicionMov | null>(null);
   const [explicacion, setExplicacion] = useState<Explicacion | null>(null);
@@ -111,7 +114,7 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
     const quien = deuda.quien.trim();
     const motivo = deuda.motivo.trim();
     if (deuda.id === null) {
-      const m: Movimiento = { fecha: deuda.fecha, concepto: '', tipo: 'prestamo', importe: Math.abs(importeDeuda!), notas: deuda.notas.trim() };
+      const m: Movimiento = { fecha: deuda.fecha, concepto: '', tipo: 'prestamo', importe: Math.abs(importeDeuda!), notas: deuda.notas.trim(), cuenta: deuda.cuenta };
       const nueva: Deuda = { id: nuevoId(), lado, quien, motivo, movimientos: [m] };
       onChange([...deudas, nueva]);
       onAbrir(nueva.id);
@@ -130,7 +133,9 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
   // ------------------------------------------------------------ movimientos de la deuda abierta
   function abrirMov(i: number, tipo: Tipo = 'pago') {
     if (!actual) return;
-    const m = i < 0 ? { fecha: hoy(), concepto: '', tipo, importe: 0, notas: '' } : actual.x.movimientos[i];
+    // uno nuevo va a la cuenta del último del mismo tipo (la cuota de la hipoteca suele salir siempre de la misma)
+    const cuenta = porFecha(actual.x.movimientos.filter(m => m.tipo === tipo)).pop()?.cuenta ?? '';
+    const m = i < 0 ? { fecha: hoy(), concepto: '', tipo, importe: 0, notas: '', cuenta: cuentas.some(c => c.id === cuenta) ? cuenta : '' } : actual.x.movimientos[i];
     setMov({ i, m, importe: i < 0 ? '' : numeroEditable(m.importe) });
   }
   const importeMov = mov ? parseNum(mov.importe) : null;
@@ -143,6 +148,15 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
     setMov(null);
   }
   const editarMov = (cambio: Partial<Movimiento>) => mov && setMov({ ...mov, m: { ...mov.m, ...cambio } });
+  const nombreCuenta = (id: string) => cuentas.find(c => c.id === id)?.nombre ?? '';
+
+  /** De qué cuenta sale o a cuál entra el dinero; si no hay cuentas, cómo crearlas. */
+  const campoCuenta = (tipo: Tipo, valor: string, onCambio: (id: string) => void) => (cuentas.length ? (
+    <label class={`${campo} ${span2}`}>
+      <span class={etiqueta}>{tipoEnCuenta(lado, tipo) === 'entrada' ? t.deudas.cuentaEntra : t.deudas.cuentaSale}</span>
+      <Selector valor={valor} vacio={t.deudas.sinCuenta} onChange={onCambio} opciones={cuentas.map(c => ({ valor: c.id, texto: c.nombre }))} />
+    </label>
+  ) : <p class={`${muted} ${span2} text-xs`}>{t.deudas.sinCuentasNota}</p>);
 
   /** Pide a la IA que explique la estimación de la deuda abierta (las cifras ya van calculadas en el texto). */
   async function explicar(x: Deuda) {
@@ -188,6 +202,7 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
                   <span class={etiqueta}>{t.deudas.fecha}</span>
                   <input class={input} type="date" value={deuda.fecha} onInput={e => setDeuda({ ...deuda, fecha: e.currentTarget.value })} />
                 </label>
+                {campoCuenta('prestamo', deuda.cuenta, cuenta => setDeuda({ ...deuda, cuenta }))}
                 <label class={`${campo} ${span2}`}>
                   <span class={etiqueta}>{t.deudas.notas}</span>
                   <input class={input} value={deuda.notas} onInput={e => setDeuda({ ...deuda, notas: e.currentTarget.value })} />
@@ -223,6 +238,7 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
               <input class={input} value={mov.m.concepto} placeholder={mov.m.tipo === 'pago' ? t.deudas.conceptoPago : t.deudas.conceptoPrestamo}
                 onInput={e => editarMov({ concepto: e.currentTarget.value })} />
             </label>
+            {campoCuenta(mov.m.tipo, mov.m.cuenta, cuenta => editarMov({ cuenta }))}
             <label class={`${campo} ${span2}`}>
               <span class={etiqueta}>{t.deudas.notas}</span>
               <input class={input} value={mov.m.notas} onInput={e => editarMov({ notas: e.currentTarget.value })} />
@@ -302,7 +318,7 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
                   <span class="truncate font-semibold">{m.concepto || l.tipo[m.tipo]}</span>
                   {m.concepto && <span class={`${pastilla} ${m.tipo === 'pago' ? 'bg-field text-ink-2' : 'bg-primary text-ink'}`}>{l.tipo[m.tipo]}</span>}
                 </p>
-                <p class="truncate text-xs text-muted">{[fecha(m.fecha), t.deudas.quedaba(eur(queda)), m.notas].filter(Boolean).join(' · ')}</p>
+                <p class="truncate text-xs text-muted">{[fecha(m.fecha), nombreCuenta(m.cuenta) && (tipoEnCuenta(lado, m.tipo) === 'entrada' ? t.deudas.aCuenta : t.deudas.desdeCuenta)(nombreCuenta(m.cuenta)), t.deudas.quedaba(eur(queda)), m.notas].filter(Boolean).join(' · ')}</p>
               </div>
               <span class="font-semibold whitespace-nowrap tabular-nums">{m.tipo === 'pago' ? '−' : '+'}{eur(m.importe)}</span>
               <button class={btn('ghost', 'small')} onClick={() => abrirMov(i)}>{t.comun.editar}</button>
@@ -317,7 +333,7 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
         </ul>
 
         <div class="mt-5 flex flex-wrap gap-2">
-          <button class={btn('ghost', 'small')} onClick={() => setDeuda({ id: x.id, quien: x.quien, motivo: x.motivo, importe: '', fecha: '', notas: '' })}>
+          <button class={btn('ghost', 'small')} onClick={() => setDeuda({ id: x.id, quien: x.quien, motivo: x.motivo, importe: '', fecha: '', notas: '', cuenta: '' })}>
             {t.deudas.cambiarNombre}
           </button>
           <button class={btn('ghost', 'small')} onClick={() => eliminarDeuda(x)}>{t.deudas.eliminarDeuda}</button>
@@ -341,7 +357,7 @@ export function Deudas({ lado, deudas, onChange, abierta, onAbrir, mes, onMes }:
             {activas.length ? <>{t.deudas.pendiente} <b class={`tabular-nums ${color}`}>{eur(total)}</b> {t.deudas.enDeudas(activas.length)}</> : t.deudas.nadaPendiente}
           </p>
         </div>
-        <button class={btn()} onClick={() => setDeuda({ id: null, quien: '', motivo: '', importe: '', fecha: hoy(), notas: '' })}>{l.nueva}</button>
+        <button class={btn()} onClick={() => setDeuda({ id: null, quien: '', motivo: '', importe: '', fecha: hoy(), notas: '', cuenta: '' })}>{l.nueva}</button>
       </div>
 
       {filtroMes}

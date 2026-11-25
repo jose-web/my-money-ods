@@ -6,6 +6,10 @@ Web estática (Astro + Preact + Tailwind) para llevar lo que debo y lo que me de
 - **Resumen**: total que debo, total que me deben y el balance; cada deuda pendiente de los dos lados.
 - **Debo / Me deben**: tantas deudas como quieras (el banco por la casa, mi prima por las vacaciones, mi hermana
   por el préstamo del coche…). Cada una con lo que queda, lo devuelto y sus préstamos y pagos; las saldadas van aparte.
+  En cada préstamo o pago puedes decir de qué cuenta sale o a cuál entra el dinero.
+- **Cuentas**: dónde tienes el dinero (Santander, BBVA, la compartida con un amigo…), con su saldo. Ahí entra o sale
+  solo lo de las deudas que pase por ella (me devolvieron 300 → al Santander; pagué la cuota → desde el BBVA) y, además,
+  puedes añadir o quitar dinero sin que tenga que ver con ninguna deuda.
 - **Estadísticas**: cuánto llevas devuelto de cada lado (anillos), los pagos de cada mes (barras, últimos 12 meses),
   cómo ha cambiado lo pendiente (líneas, últimos 24), cuánto llevas de cada deuda y los mismos datos en una tabla.
   Al pasar por un mes se ven sus cifras; al pulsar una barra se elige ese mes.
@@ -37,11 +41,25 @@ Web estática (Astro + Preact + Tailwind) para llevar lo que debo y lo que me de
 | 2 | MOTIVO | Hipoteca de la casa |
 | 3 | LADO | `DEBO` o `ME DEBEN` |
 | 4 | PENDIENTE | fórmula: préstamos − pagos |
-| 6 | FECHA | CONCEPTO, TIPO (`PRÉSTAMO` o `PAGO`), IMPORTE, NOTAS |
+| 6 | FECHA | CONCEPTO, TIPO (`PRÉSTAMO` o `PAGO`), IMPORTE, NOTAS, CUENTA (nombre de la cuenta; puede ir vacía) |
 | 7… | un movimiento por fila | |
 
+**Cada cuenta es otra hoja** («Cuenta · Santander»):
+
+| Fila | A | B, C, D, E, F |
+|---|---|---|
+| 1 | CUENTA | Santander |
+| 2 | NOTAS | Compartida con Luis |
+| 3 | SALDO | fórmula: entradas − salidas |
+| 5 | FECHA | CONCEPTO, TIPO (`ENTRADA` o `SALIDA`), IMPORTE, NOTAS, DEUDA |
+| 6… | un movimiento por fila | |
+
+Las filas con DEUDA rellena son copia de los pagos y préstamos de las deudas que pasan por esa cuenta (para que el saldo
+cuadre en la hoja): la web las vuelve a escribir al guardar, así que se cambian en la deuda, no ahí. Si en la columna
+CUENTA de una deuda escribes a mano una cuenta que no existe, se crea.
+
 - Crear una deuda en la web crea su hoja; eliminarla, la borra; cambiarle el nombre o el motivo renombra la pestaña.
-- La web reconoce cada hoja por lo que tiene dentro (QUIÉN en A1 y LADO en A3), no por el nombre de la pestaña: puedes
+- La web reconoce cada hoja por lo que tiene dentro (QUIÉN en A1 y LADO en A3; en las cuentas, CUENTA en A1 y SALDO en A3), no por el nombre de la pestaña: puedes
   renombrarla a mano y se queda así mientras no cambies la deuda en la web.
 - Las hojas que no son de deudas no se tocan. Si abres otro `.ods`, Ajustes y las deudas se crean al guardar.
 - Los archivos hechos antes, con dos hojas **Debo** y **Me deben** (QUIÉN y MOTIVO en cada fila), se leen igual y al

@@ -7,8 +7,19 @@
 //                     2   MOTIVO     Hipoteca de la casa
 //                     3   LADO       DEBO | ME DEBEN
 //                     4   PENDIENTE  =fórmula (préstamos − pagos)
-//                     6   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS      ← cabecera de los movimientos
-//                     7…  un movimiento por fila
+//                     6   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  CUENTA     ← cabecera de los movimientos
+//                     7…  un movimiento por fila (CUENTA: de qué cuenta salió o a cuál entró el dinero; puede ir vacía)
+//
+// Hoja de una cuenta (Santander, BBVA, la compartida con un amigo…):
+//                         A          B
+//                     1   CUENTA     Santander
+//                     2   NOTAS      Compartida con Luis
+//                     3   SALDO      =fórmula (entradas − salidas)
+//                     5   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  DEUDA      ← TIPO: ENTRADA | SALIDA
+//                     6…  un movimiento por fila
+// En la hoja de una cuenta van sus movimientos propios (dinero que se añade o se quita sin más) y, copiados, los de
+// las deudas que pasan por ella (con DEUDA rellena), para que el saldo de la hoja cuadre. Al leer, las filas con DEUDA
+// se saltan: mandan los movimientos de la deuda, que dicen su cuenta en la columna CUENTA.
 //
 // Una hoja es de deuda si tiene QUIÉN en A1 y LADO en A3: la web la reconoce por lo que tiene dentro, no por el
 // nombre de la pestaña, que se pone solo («Debo · Banco · Hipoteca de la casa») y se puede cambiar en Hojas de
@@ -30,6 +41,29 @@ export interface Movimiento {
   tipo: Tipo;
   importe: number;
   notas: string;
+  /** id de la cuenta de la que salió o a la que entró el dinero; vacío si no pasa por ninguna */
+  cuenta: string;
+}
+
+/** entrada: dinero que llega a la cuenta; salida: dinero que sale */
+export type TipoCuenta = 'entrada' | 'salida';
+
+/** Un movimiento propio de una cuenta (añadir o quitar dinero sin que tenga que ver con una deuda). */
+export interface MovCuenta {
+  fecha: string;
+  concepto: string;
+  tipo: TipoCuenta;
+  importe: number;
+  notas: string;
+}
+
+export interface Cuenta {
+  /** como el de las deudas: `hoja:<nombre>` al abrir, `nuevoId()` si es nueva */
+  id: string;
+  /** «Santander», «BBVA», «Compartida con Luis» */
+  nombre: string;
+  notas: string;
+  movimientos: MovCuenta[];
 }
 
 export interface Deuda {
@@ -54,17 +88,22 @@ export interface Ajustes {
 
 export interface Datos {
   deudas: Deuda[];
+  cuentas: Cuenta[];
   ajustes: Ajustes;
 }
 
 export const HOJA_AJUSTES = 'Ajustes';
-const CABECERA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS'];
+const CABECERA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'CUENTA'];
 const FICHA = ['QUIÉN', 'MOTIVO', 'LADO', 'PENDIENTE'];
+const CABECERA_CUENTA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA'];
+const FICHA_CUENTA = ['CUENTA', 'NOTAS', 'SALDO'];
+const TIPO_CUENTA_HOJA: Record<TipoCuenta, string> = { entrada: 'ENTRADA', salida: 'SALIDA' };
 // en la hoja el tipo y el lado van en texto; los mismos que busca la fórmula (SUMIF … "PRÉSTAMO")
 const TIPO_HOJA: Record<Tipo, string> = { prestamo: 'PRÉSTAMO', pago: 'PAGO' };
 const LADO_HOJA: Record<Lado, string> = { debo: 'DEBO', meDeben: 'ME DEBEN' };
 // el principio del nombre de la pestaña
 const LADO_PESTANA: Record<Lado, string> = { debo: 'Debo', meDeben: 'Me deben' };
+const CUENTA_PESTANA = 'Cuenta';
 const AJUSTES_LABELS: [keyof Ajustes, string][] = [
   ['idioma', 'IDIOMA'],
   ['copiaEmail', 'EMAIL PARA COPIAS DE SEGURIDAD'],
@@ -81,8 +120,14 @@ const COLS = CABECERA.length;
 const CAP = 5000;
 // la celda del pendiente (B4) y su fórmula
 const PENDIENTE: [number, number] = [4, 2];
-const rango = (c: string) => `[.${c}${TOP}:.${c}${TOP + CAP - 1}]`;
+const rango = (c: string, top = TOP) => `[.${c}${top}:.${c}${top + CAP - 1}]`;
 const FORMULA = `of:=SUMIF(${rango('C')};"PRÉSTAMO";${rango('D')})-SUMIF(${rango('C')};"PAGO";${rango('D')})`;
+// hoja de una cuenta: cabecera en la fila 5, datos desde la 6 y el saldo en B3
+const FILA_CABECERA_CUENTA = 5;
+const TOP_CUENTA = 6;
+const SALDO: [number, number] = [3, 2];
+const r6 = (c: string) => rango(c, TOP_CUENTA);
+const FORMULA_SALDO = `of:=SUMIF(${r6('C')};"ENTRADA";${r6('D')})-SUMIF(${r6('C')};"SALIDA";${r6('D')})`;
 // nombre de pestaña: Google admite 100 caracteres; se deja en 60 para que se lea
 const LARGO_PESTANA = 60;
 
@@ -100,7 +145,7 @@ const ESTILOS = `
 <style:style style:name="md-eur-negrita" style:family="table-cell" style:data-style-name="md-N-eur"><style:text-properties fo:font-weight="bold"/></style:style>
 `;
 
-const str = (v: CellValue): string => (v === null ? '' : v instanceof OdsDate ? v.iso : String(v)).trim();
+const str = (v: CellValue | undefined): string => (v === null || v === undefined ? '' : v instanceof OdsDate ? v.iso : String(v)).trim();
 const num = (v: CellValue): number => (typeof v === 'number' ? v : parseNum(str(v)) ?? 0);
 const d = (iso: string): CellValue => (iso ? new OdsDate(iso) : null);
 
@@ -117,6 +162,8 @@ function fechaDe(v: CellValue): string {
 
 // lo que no empiece por «pag» (pago, pagado, pagué) o «pay»/«repa» (en inglés) es un préstamo
 const tipoDe = (v: CellValue): Tipo => (/^(pag|pay|repa)/.test(norm(str(v))) ? 'pago' : 'prestamo');
+// «SALIDA» (o «gasto», «out…», «withdraw…» a mano); lo demás, entrada
+const tipoCuentaDe = (v: CellValue): TipoCuenta => (/^(sal|gast|out|with)/.test(norm(str(v))) ? 'salida' : 'entrada');
 // «ME DEBEN» (o «owed…» a mano); lo demás, «DEBO»
 const ladoDe = (v: CellValue): Lado => (/^(me|owed)/.test(norm(str(v))) ? 'meDeben' : 'debo');
 
@@ -141,7 +188,13 @@ function rowsOf(sh: OdsSheet, top: number, nCols: number): { rows: CellValue[][]
   return { rows: all.filter(filled), span };
 }
 
-const movimientoDe = (r: CellValue[]): Movimiento => ({ fecha: fechaDe(r[0]), concepto: str(r[1]), tipo: tipoDe(r[2]), importe: num(r[3]), notas: str(r[4]) });
+// `cuenta` sale con el nombre escrito en la hoja; `abrir` lo cambia luego por el id de la cuenta
+const movimientoDe = (r: CellValue[]): Movimiento => ({ fecha: fechaDe(r[0]), concepto: str(r[1]), tipo: tipoDe(r[2]), importe: num(r[3]), notas: str(r[4]), cuenta: str(r[5]) });
+// un importe negativo escrito a mano en una cuenta es una salida
+function movCuentaDe(r: CellValue[]): MovCuenta {
+  const importe = num(r[3]);
+  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo: importe < 0 ? 'salida' : tipoCuentaDe(r[2]), importe: Math.abs(importe), notas: str(r[4]) };
+}
 
 let contador = 0;
 /** Identificador para una deuda nueva (las que vienen del archivo usan el nombre de su hoja). */
@@ -149,10 +202,11 @@ export const nuevoId = (): string => `nueva:${Date.now().toString(36)}:${++conta
 
 /** Lo que identifica el nombre de la pestaña: si cambia, se renombra. */
 const firmaDe = (x: Deuda): string => `${x.lado}\u0000${x.quien}\u0000${x.motivo}`;
+const firmaCuenta = (c: Cuenta): string => `cuenta\u0000${c.nombre}`;
 
 export interface Registro {
   ods: OdsDocument;
-  /** por id de deuda: su hoja, con qué QUIÉN/MOTIVO/LADO se guardó (para renombrarla) y cuántas filas de movimientos ocupa */
+  /** por id de deuda o de cuenta: su hoja, con qué nombre se guardó (para renombrarla) y cuántas filas de movimientos ocupa */
   hojas: Map<string, { hoja: string; firma: string; filas: number }>;
   /** hojas del formato antiguo que se quitan al guardar (sus deudas pasan a tener hoja propia) */
   antiguas: string[];
@@ -161,6 +215,7 @@ export interface Registro {
 export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro: Registro; datos: Datos }> {
   const ods = await OdsDocument.open(bytes);
   const deudas: Deuda[] = [];
+  const cuentas: Cuenta[] = [];
   const hojas: Registro['hojas'] = new Map();
   const antiguas: string[] = [];
 
@@ -173,6 +228,12 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
       const x: Deuda = { id: `hoja:${nombre}`, lado: ladoDe(ficha[2][1]), quien: str(ficha[0][1]), motivo: str(ficha[1][1]), movimientos: rows.map(movimientoDe) };
       deudas.push(x);
       hojas.set(x.id, { hoja: nombre, firma: firmaDe(x), filas: span });
+    } else if (a1 === 'cuenta' && norm(str(ficha[2][0])) === 'saldo') {
+      const { rows, span } = rowsOf(sh, TOP_CUENTA, CABECERA_CUENTA.length);
+      // las filas con DEUDA son copia de los movimientos de una deuda: se leen de la deuda
+      const c: Cuenta = { id: `hoja:${nombre}`, nombre: str(ficha[0][1]), notas: str(ficha[1][1]), movimientos: rows.filter(r => !str(r[5])).map(movCuentaDe) };
+      cuentas.push(c);
+      hojas.set(c.id, { hoja: nombre, firma: firmaCuenta(c), filas: span });
     } else if (a1 === 'quien' && b1 === 'motivo' && c1 === 'fecha') {
       // formato antiguo: una fila por movimiento, con QUIÉN y MOTIVO; cada pareja es una deuda
       const lado: Lado = norm(nombre) === norm(HOJAS_ANTIGUAS.meDeben) ? 'meDeben' : 'debo';
@@ -187,6 +248,20 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
     }
   }
 
+  // la columna CUENTA de las deudas trae el nombre: se cambia por el id; si no hay cuenta con ese nombre (escrito a mano
+  // o de una hoja borrada), se crea, para no perder el dato al guardar
+  const porNombre = new Map(cuentas.map(c => [claveCuenta(c.nombre), c]));
+  for (const m of deudas.flatMap(x => x.movimientos)) {
+    if (!m.cuenta) continue;
+    let c = porNombre.get(claveCuenta(m.cuenta));
+    if (!c) {
+      c = { id: nuevoId(), nombre: m.cuenta, notas: '', movimientos: [] };
+      cuentas.push(c);
+      porNombre.set(claveCuenta(c.nombre), c);
+    }
+    m.cuenta = c.id;
+  }
+
   const ajustes: Ajustes = { copiaEmail: '', copia: '', idioma: '' };
   for (const [label, valor] of buscarHoja(ods, HOJA_AJUSTES)?.readRows(1, 1, 2, 60) ?? []) {
     const key = AJUSTES_LABELS.find(([, l]) => norm(l) === norm(str(label)))?.[0];
@@ -194,7 +269,7 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
     else if (key) ajustes[key] = str(valor);
   }
 
-  return { registro: { ods, hojas, antiguas }, datos: { deudas, ajustes } };
+  return { registro: { ods, hojas, antiguas }, datos: { deudas, cuentas, ajustes } };
 }
 
 export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Array> {
@@ -216,8 +291,8 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
     sa.write(fila, 2, v || null);
   }
 
-  // las deudas borradas se llevan su hoja; las del formato antiguo, también (ya van en hojas propias)
-  const vivas = new Set(datos.deudas.map(x => x.id));
+  // las deudas y cuentas borradas se llevan su hoja; las del formato antiguo, también (ya van en hojas propias)
+  const vivas = new Set([...datos.deudas.map(x => x.id), ...datos.cuentas.map(c => c.id)]);
   for (const [id, h] of registro.hojas) {
     if (vivas.has(id)) continue;
     if (ods.sheetNames().includes(h.hoja)) ods.removeSheet(h.hoja);
@@ -226,36 +301,72 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
   for (const n of registro.antiguas) if (ods.sheetNames().includes(n)) ods.removeSheet(n);
   registro.antiguas = [];
 
-  for (const x of datos.deudas) {
-    if (x.movimientos.length > CAP) throw new Error(t.errores.maxFilas(x.quien, CAP));
-    let h = registro.hojas.get(x.id);
-    const firma = firmaDe(x);
+  /** La hoja de una deuda o cuenta: la crea si no la tiene, o la renombra si cambió su nombre. */
+  const hojaDe = (id: string, firma: string, pestana: string, crear: (nombre: string) => void) => {
+    let h = registro.hojas.get(id);
     if (!h || !ods.sheetNames().includes(h.hoja)) {
-      const nombre = nombreLibre(ods, nombrePestana(x));
-      crearHojaDeuda(ods, nombre);
+      const nombre = nombreLibre(ods, pestana);
+      crear(nombre);
       h = { hoja: nombre, firma, filas: 0 };
     } else if (h.firma !== firma) {
-      // cambió el nombre, el motivo o el lado: la pestaña se llama como ahora
-      const nombre = nombreLibre(ods, nombrePestana(x), h.hoja);
+      // cambió el nombre (o el motivo o el lado): la pestaña se llama como ahora; si no, se respeta la puesta a mano
+      const nombre = nombreLibre(ods, pestana, h.hoja);
       if (nombre !== h.hoja) ods.renameSheet(h.hoja, nombre);
       h = { ...h, hoja: nombre };
     }
+    return h;
+  };
+  /** Las filas, con filas vacías hasta `hasta` para borrar lo que quedara de antes. */
+  const rellenar = (filas: CellValue[][], hasta: number, cols: number) => {
+    const vacia: CellValue[] = Array(cols).fill(null);
+    while (filas.length < hasta) filas.push(vacia);
+    return filas;
+  };
+  const nombreCuenta = new Map(datos.cuentas.map(c => [c.id, c.nombre]));
+
+  for (const x of datos.deudas) {
+    if (x.movimientos.length > CAP) throw new Error(t.errores.maxFilas(x.quien, CAP));
+    const firma = firmaDe(x);
+    const h = hojaDe(x.id, firma, nombrePestana(x), n => crearHojaDeuda(ods, n));
     const sh = ods.sheet(h.hoja);
     sh.writeRows(1, 2, [[x.quien], [x.motivo || null], [LADO_HOJA[x.lado]]]);
     sh.setFormula(...PENDIENTE, FORMULA, pendiente(x.movimientos));
-    const filas: CellValue[][] = porFecha(x.movimientos).map(m => [d(m.fecha), m.concepto || null, TIPO_HOJA[m.tipo], m.importe, m.notas || null]);
-    const vacia: CellValue[] = Array(COLS).fill(null);
-    while (filas.length < h.filas) filas.push(vacia);
-    sh.writeRows(TOP, 1, filas);
+    // las hojas de antes de las cuentas no tienen la columna CUENTA en la cabecera
+    sh.write(FILA_CABECERA, COLS, CABECERA[COLS - 1]);
+    sh.setStyle(FILA_CABECERA, COLS, 'md-cab');
+    const filas: CellValue[][] = porFecha(x.movimientos)
+      .map(m => [d(m.fecha), m.concepto || null, TIPO_HOJA[m.tipo], m.importe, m.notas || null, nombreCuenta.get(m.cuenta) || null]);
+    sh.writeRows(TOP, 1, rellenar(filas, h.filas, COLS));
     registro.hojas.set(x.id, { hoja: h.hoja, firma, filas: x.movimientos.length });
+  }
+
+  for (const c of datos.cuentas) {
+    const movs = movimientosCuenta(c, datos.deudas);
+    if (movs.length > CAP) throw new Error(t.errores.maxFilas(c.nombre, CAP));
+    const firma = firmaCuenta(c);
+    const h = hojaDe(c.id, firma, limpiarPestana(`${CUENTA_PESTANA} · ${c.nombre}`), n => crearHojaCuenta(ods, n));
+    const sh = ods.sheet(h.hoja);
+    sh.writeRows(1, 2, [[c.nombre], [c.notas || null]]);
+    sh.setFormula(...SALDO, FORMULA_SALDO, saldo(movs));
+    // los de una deuda llevan en DEUDA cuál es; si no tienen concepto, el tipo (PAGO, PRÉSTAMO)
+    const filas: CellValue[][] = movs.map(m => {
+      const o = m.deuda && m.deuda.x.movimientos[m.deuda.i];
+      return [
+        d(m.fecha), m.concepto || (o ? TIPO_HOJA[o.tipo] : null), TIPO_CUENTA_HOJA[m.tipo], m.importe, m.notas || null,
+        m.deuda ? [LADO_PESTANA[m.deuda.x.lado], m.deuda.x.quien, m.deuda.x.motivo].filter(Boolean).join(' · ') : null,
+      ];
+    });
+    sh.writeRows(TOP_CUENTA, 1, rellenar(filas, h.filas, CABECERA_CUENTA.length));
+    registro.hojas.set(c.id, { hoja: h.hoja, firma, filas: movs.length });
   }
 
   return ods.toBytes();
 }
 
 /** «Debo · Banco · Hipoteca de la casa», sin los caracteres que no admiten las pestañas. */
-function nombrePestana(x: Deuda): string {
-  const crudo = [LADO_PESTANA[x.lado], x.quien, x.motivo].filter(Boolean).join(' · ');
+const nombrePestana = (x: Deuda): string => limpiarPestana([LADO_PESTANA[x.lado], x.quien, x.motivo].filter(Boolean).join(' · '));
+
+function limpiarPestana(crudo: string): string {
   const limpio = crudo.replace(/[[\]*?:/\\]/g, ' ').replace(/\s+/g, ' ').replace(/^'+|'+$/g, '').trim();
   return limpio.slice(0, LARGO_PESTANA).trim();
 }
@@ -274,7 +385,7 @@ function nombreLibre(ods: OdsDocument, nombre: string, propia?: string): string 
 function crearHojaDeuda(ods: OdsDocument, nombre: string): OdsSheet {
   const sh = ods.addSheet(nombre, [
     { columna: 'md-co-fecha', celda: 'md-fecha' }, { columna: 'md-co-ancha' }, { columna: 'md-co-media' },
-    { columna: 'md-co-media', celda: 'md-eur' }, { columna: 'md-co-ancha' },
+    { columna: 'md-co-media', celda: 'md-eur' }, { columna: 'md-co-ancha' }, { columna: 'md-co-media' },
   ]);
   sh.writeRows(1, 1, FICHA.map(f => [f]));
   sh.writeRows(FILA_CABECERA, 1, [CABECERA]);
@@ -282,6 +393,19 @@ function crearHojaDeuda(ods: OdsDocument, nombre: string): OdsSheet {
   CABECERA.forEach((_, i) => sh.setStyle(FILA_CABECERA, i + 1, 'md-cab'));
   // B1 (quién) en negrita no hace falta; el pendiente, sí, y con formato de euros
   sh.setStyle(PENDIENTE[0], PENDIENTE[1], 'md-eur-negrita');
+  return sh;
+}
+
+function crearHojaCuenta(ods: OdsDocument, nombre: string): OdsSheet {
+  const sh = ods.addSheet(nombre, [
+    { columna: 'md-co-fecha', celda: 'md-fecha' }, { columna: 'md-co-ancha' }, { columna: 'md-co-media' },
+    { columna: 'md-co-media', celda: 'md-eur' }, { columna: 'md-co-ancha' }, { columna: 'md-co-ancha' },
+  ]);
+  sh.writeRows(1, 1, FICHA_CUENTA.map(f => [f]));
+  sh.writeRows(FILA_CABECERA_CUENTA, 1, [CABECERA_CUENTA]);
+  FICHA_CUENTA.forEach((_, i) => sh.setStyle(i + 1, 1, 'md-cab'));
+  CABECERA_CUENTA.forEach((_, i) => sh.setStyle(FILA_CABECERA_CUENTA, i + 1, 'md-cab'));
+  sh.setStyle(SALDO[0], SALDO[1], 'md-eur-negrita');
   return sh;
 }
 
@@ -339,3 +463,33 @@ export function hoy(): string {
   const n = new Date();
   return new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())).toISOString().slice(0, 10);
 }
+
+// ------------------------------------------------------------ cuentas
+
+/**
+ * Si el dinero de un movimiento de deuda entra en su cuenta o sale de ella: entra lo que me prestan y lo que me
+ * devuelven; sale lo que pago y lo que presto.
+ */
+export const tipoEnCuenta = (lado: Lado, tipo: Tipo): TipoCuenta => ((lado === 'debo') === (tipo === 'prestamo') ? 'entrada' : 'salida');
+
+/** Un movimiento tal como se ve en una cuenta: propio (`propio`, su posición en la cuenta) o de una deuda (`deuda`). */
+export interface MovEnCuenta extends MovCuenta {
+  propio: number | null;
+  deuda: { x: Deuda; i: number } | null;
+}
+
+/** Todos los movimientos de una cuenta, los propios y los de las deudas que pasan por ella, por fecha. */
+export function movimientosCuenta(c: Cuenta, deudas: Deuda[]): MovEnCuenta[] {
+  const propios = c.movimientos.map((m, i): MovEnCuenta => ({ ...m, propio: i, deuda: null }));
+  const deDeudas = deudas.flatMap(x => x.movimientos.flatMap((m, i): MovEnCuenta[] => (m.cuenta === c.id
+    ? [{ fecha: m.fecha, concepto: m.concepto, tipo: tipoEnCuenta(x.lado, m.tipo), importe: m.importe, notas: m.notas, propio: null, deuda: { x, i } }]
+    : [])));
+  return porFecha([...propios, ...deDeudas]);
+}
+
+/** Entradas menos salidas. */
+export const saldo = (movs: { tipo: TipoCuenta; importe: number }[]): number =>
+  round2(movs.reduce((s, m) => s + (m.tipo === 'salida' ? -m.importe : m.importe), 0));
+
+/** El nombre de una cuenta sin mayúsculas ni tildes: dos cuentas no pueden llamarse igual (no se sabría cuál es cuál). */
+export const claveCuenta = (nombre: string): string => norm(nombre.trim());

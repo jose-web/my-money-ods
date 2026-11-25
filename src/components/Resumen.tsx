@@ -1,6 +1,7 @@
 // src/components/Resumen.tsx
-// Portada: cuánto debo, cuánto me deben y la diferencia; debajo, cada deuda pendiente de los dos lados.
-import { cifras, round2, type Datos, type Deuda, type Lado } from '../lib/registro.ts';
+// Portada: cuánto debo, cuánto me deben y la diferencia; debajo, cada deuda pendiente de los dos lados y, si hay
+// cuentas, lo que tiene cada una.
+import { cifras, movimientosCuenta, round2, saldo, type Datos, type Deuda, type Lado } from '../lib/registro.ts';
 import { eur, mesAnio } from '../lib/format.ts';
 import { estimar } from '../lib/estimacion.ts';
 import { hoy } from '../lib/registro.ts';
@@ -11,12 +12,14 @@ interface Props {
   datos: Datos;
   /** abre una deuda (o la lista de su lado, con null) */
   onIr(lado: Lado, id: string | null): void;
+  /** abre una cuenta (o la lista, con null) */
+  onIrCuenta(id: string | null): void;
 }
 
 const tarjeta = 'flex cursor-pointer flex-col gap-1 rounded-[10px] bg-paper p-5 text-left shadow-[0_1px_0_var(--color-line)] transition hover:shadow-[0_0_0_1.5px_var(--color-ink)] movil:p-4';
 const cifra = 'text-[30px] leading-tight font-bold tracking-[-.02em] tabular-nums';
 
-export function Resumen({ datos, onIr }: Props) {
+export function Resumen({ datos, onIr, onIrCuenta }: Props) {
   // las pendientes de cada lado, con lo que queda
   type ConPendiente = Deuda & { pendiente: number };
   const pendientes = (lado: Lado): ConPendiente[] =>
@@ -27,6 +30,8 @@ export function Resumen({ datos, onIr }: Props) {
   const tDebo = total(debo);
   const tMeDeben = total(meDeben);
   const neto = round2(tMeDeben - tDebo);
+  const cuentas = datos.cuentas.map(c => ({ c, saldo: saldo(movimientosCuenta(c, datos.deudas)) }));
+  const tCuentas = round2(cuentas.reduce((s, x) => s + x.saldo, 0));
 
   const columna = (lado: Lado, ds: ConPendiente[], total: number) => {
     const max = Math.max(...ds.map(d => d.pendiente), 1);
@@ -85,6 +90,26 @@ export function Resumen({ datos, onIr }: Props) {
         {columna('debo', debo, tDebo)}
         {columna('meDeben', meDeben, tMeDeben)}
       </div>
+
+      {cuentas.length > 0 && (
+        <section class={panel}>
+          <div class="mb-4 flex items-baseline justify-between gap-3">
+            <h2 class={h2}>{t.resumen.cuentas}</h2>
+            <button class="cursor-pointer text-[13px] font-semibold text-muted hover:text-ink" onClick={() => onIrCuenta(null)}>{t.resumen.verCuentas}</button>
+          </div>
+          <ul class="grid grid-cols-3 gap-x-5 gap-y-1 tablet:grid-cols-2 movil:grid-cols-1">
+            {cuentas.map(({ c, saldo }) => (
+              <li key={c.id}>
+                <button class="flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-lg px-2 py-2 text-left text-[13px] hover:bg-field" onClick={() => onIrCuenta(c.id)}>
+                  <span class="min-w-0 truncate"><b>{c.nombre}</b>{c.notas && <span class="text-muted"> · {c.notas}</span>}</span>
+                  <span class={`font-semibold whitespace-nowrap tabular-nums ${saldo < 0 ? 'text-danger' : ''}`}>{eur(saldo)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {cuentas.length > 1 && <p class={`${muted} mt-3 px-2 text-right text-xs`}>{t.resumen.total(eur(tCuentas))}</p>}
+        </section>
+      )}
     </div>
   );
 }

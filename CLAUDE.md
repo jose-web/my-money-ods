@@ -32,6 +32,7 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
 | `src/components/Estadisticas.tsx` | Gráficos en SVG a mano (anillos, barras por mes, líneas de lo pendiente, progreso por deuda, tabla) y los movimientos del mes elegido |
 | `src/lib/estadisticas.ts` | Cifras de los gráficos: `rangoMeses`, `porMes`, `devuelto` |
 | `src/components/Deudas.tsx` | Un lado (`debo` o `meDeben`): tarjetas de deudas, saldadas aparte y, al abrir una, sus movimientos; modales de deuda y de movimiento |
+| `src/components/Cuentas.tsx` | Cuentas (Santander, BBVA…): tarjetas con su saldo y, al abrir una, sus movimientos propios (editables) y los de las deudas que pasan por ella (con «Ver deuda») |
 | `src/components/AjustesForm.tsx` | Hoja Ajustes (solo el correo de las copias) |
 | `src/components/{Selector,ModalFormulario,ModalCorreo,ElegirDrive,PaginaDrive}.tsx`, `ui.ts` | Del original |
 | `src/lib/estimacion.ts` | Cuándo quedará saldada una deuda (`estimar`), calculado con código |
@@ -40,7 +41,7 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
 | `src/components/Chat.tsx` | Chat flotante; también `AvisoIA` (estado y descarga del modelo) y `TextoIA` (Markdown mínimo) |
 | `src/components/usarIA.ts` | Estado de la IA compartido (`usarIA`, `activarIA`) |
 | `src/lib/i18n.ts` | Textos en español e inglés (`t`, `setIdioma`, `IDIOMAS`) |
-| `src/lib/registro.ts` | Hojas ↔ datos y cálculos (`cifras`, `pendiente`, `claveDeuda`, `nuevoId`) |
+| `src/lib/registro.ts` | Hojas ↔ datos y cálculos (`cifras`, `pendiente`, `claveDeuda`, `nuevoId`; cuentas: `movimientosCuenta`, `saldo`, `tipoEnCuenta`) |
 | `scripts/plantilla.mjs` | Genera `public/plantilla.ods` (no hay LibreOffice de por medio) |
 | `tests/registro.test.ts` | Ida y vuelta, borrado, hojas que faltan y datos escritos a mano |
 
@@ -64,6 +65,21 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
     (`claveDeuda`, sin mayúsculas ni tildes). Saldada = pendiente 0 (no hay columna de estado).
   - Comprobado con LibreOffice que la fórmula del pendiente calcula sola (borrando el resultado guardado).
   **Sin probar con Google de verdad**: que la conversión a Hoja de Google conserve la fórmula y los formatos.
+- **Cuentas** (lo pidió el usuario: Santander, BBVA, una compartida con un amigo). Pestaña propia entre Me deben y
+  Ajustes (en móvil, 6 pestañas abajo). **Una hoja por cuenta**, reconocida por A1 = CUENTA y A3 = SALDO: ficha A1:B3
+  (CUENTA, NOTAS, SALDO con fórmula SUMIF ENTRADA − SALIDA), cabecera en la fila 5 (FECHA, CONCEPTO, TIPO, IMPORTE,
+  NOTAS, DEUDA) y datos desde la 6. Pestaña `Cuenta · Nombre`; mismo mecanismo de id/firma/filas que las deudas.
+  - El enlace va en el **movimiento de la deuda**: `Movimiento.cuenta` = id de la cuenta (vacío = ninguna); en la hoja,
+    columna F (CUENTA) con el nombre. Al abrir, el nombre se cambia por el id; un nombre sin cuenta crea la cuenta (para
+    no perder el dato). Las hojas de deuda de antes reciben la cabecera CUENTA al guardar.
+  - El sentido no se elige: `tipoEnCuenta` → entra lo que me prestan o me devuelven; sale lo que pago o presto.
+  - La hoja de la cuenta lleva sus movimientos propios y **copias** de los de las deudas (con DEUDA rellena) para que el
+    saldo de la hoja cuadre; al leer, las filas con DEUDA se saltan. Las copias no se editan en la cuenta: «Ver deuda».
+  - Saldo = entradas − salidas de todo eso (`movimientosCuenta` + `saldo`), puede ser negativo. Al crear una cuenta, lo
+    que tiene ahora entra como «Saldo inicial». Nombres únicos (`claveCuenta`). Borrar una cuenta deja sus pagos y
+    préstamos de deudas sin cuenta. Un pago nuevo propone la cuenta del último del mismo tipo de esa deuda.
+  - Lectura a mano: TIPO que empiece por «sal», «gast», «out» o «with» = salida; importe negativo = salida.
+  - Las cuentas salen en el Resumen y en los datos de la IA. Estadísticas y el filtro por mes no las tienen en cuenta.
 - Lectura tolerante a lo editado a mano en Hojas de cálculo: fechas como texto (`7/10/26`), importes como texto
   (`12,50 €`), TIPO que empiece por «pag» = pago, lo demás préstamo.
 - **Acceso a Drive igual que Celestina** (elegido por el usuario frente al Google Picker): permiso `drive.file`, la
@@ -130,13 +146,18 @@ menú sin perder datos, importes en inglés («120,000», «650.50»), recordado
 Una hoja por deuda: el test cubre crear, renombrar, borrar, hojas ajenas, doble guardado, pestaña renombrada a mano,
 datos escritos a mano y el paso desde el formato antiguo; el recorrido en navegador descarga un .ods con una pestaña
 por deuda.
-**Sin probar con Google de verdad** (como en el original) ni en un teléfono real. No hay commit todavía.
+**Sin probar con Google de verdad** (como en el original) ni en un teléfono real.
+Cuentas (2026-11-26): el test cubre hojas, fórmula del saldo, copias de las deudas, ida y vuelta, renombrar, borrar,
+doble guardado y lo escrito a mano; recorrido en Chrome headless a 1280 y 390 px (crear cuentas, deuda que entra en el
+BBVA, pago desde él, préstamo y devolución por el Santander, quitar dinero, «Ver deuda», resumen, descarga, borrar una
+cuenta) sin errores de consola ni scroll horizontal.
 
 ## Pendiente / ideas
 
 - El cliente OAuth de `.env.local` es el de Celestina (copiado): vale para `localhost:4321`; para publicar hay que
   añadir el nuevo origen en Google Cloud o crear otro cliente.
-- Ideas: cuotas fijas (p. ej. la hipoteca cada mes) apuntadas con un clic, fecha límite o intereses, exportar a CSV.
+- Ideas: cuotas fijas (p. ej. la hipoteca cada mes) apuntadas con un clic, fecha límite o intereses, exportar a CSV,
+  traspasos entre cuentas, cuentas en Estadísticas.
 - **Caché global de bun dañada** (2026-10-23): con `~/.bun/install/cache` bun deja paquetes vacíos en `node_modules`
   (p. ej. `yargs-parser`) y `bun pm cache rm` da «Acceso denegado». Se instaló con `--cache-dir` en otra carpeta.
   Si vuelve a pasar, borrar esa caché a mano (cerrando antes lo que la use) o usar `--cache-dir`.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 Object.assign(globalThis, { DOMParser, XMLSerializer });
-const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe } = await import('../src/lib/registro.ts');
+const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe, movimientosCuenta, saldo, tipoEnCuenta } = await import('../src/lib/registro.ts');
 const { OdsDocument } = await import('../src/lib/ods.ts');
 const i18n = await import('../src/lib/i18n.ts');
 const { setIdioma } = i18n;
@@ -12,13 +12,13 @@ const { parseNum, numeroEditable } = await import('../src/lib/format.ts');
 const { estimar, sumarMeses } = await import('../src/lib/estimacion.ts');
 const { textoDatos, versionesDatos, fraseEstimacion } = await import('../src/lib/contexto.ts');
 const { rangoMeses, porMes, devuelto } = await import('../src/lib/estadisticas.ts');
-import type { Deuda, Lado, Movimiento } from '../src/lib/registro.ts';
+import type { Cuenta, Deuda, Lado, Movimiento } from '../src/lib/registro.ts';
 // el test va en español (en Node el idioma del sistema podría ser otro)
 setIdioma('es');
 
 const out = process.argv[2] ?? 'tests/salida.ods';
 const t0 = performance.now();
-const mov = (fecha: string, tipo: 'prestamo' | 'pago', importe: number, concepto = ''): Movimiento => ({ fecha, concepto, tipo, importe, notas: '' });
+const mov = (fecha: string, tipo: 'prestamo' | 'pago', importe: number, concepto = '', cuenta = ''): Movimiento => ({ fecha, concepto, tipo, importe, notas: '', cuenta });
 const deuda = (lado: Lado, quien: string, motivo: string, movimientos: Movimiento[]): Deuda => ({ id: nuevoId(), lado, quien, motivo, movimientos });
 const reabrir = async (bytes: Uint8Array) => { writeFileSync(out, bytes); return abrir(readFileSync(out)); };
 
@@ -45,7 +45,7 @@ assert.deepEqual(doc.sheetNames(), ['Ajustes', 'Debo · Banco · Hipoteca de la 
 // la ficha de arriba y los movimientos debajo, con la fórmula del pendiente y su resultado
 const banco = doc.sheet('Debo · Banco · Hipoteca de la casa');
 assert.deepEqual(banco.readRows(1, 1, 2, 4), [['QUIÉN', 'Banco'], ['MOTIVO', 'Hipoteca de la casa'], ['LADO', 'DEBO'], ['PENDIENTE', 118699]]);
-assert.deepEqual(banco.readRows(6, 1, 5, 1)[0], ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS']);
+assert.deepEqual(banco.readRows(6, 1, 6, 1)[0], ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'CUENTA']);
 assert.equal(banco.read(8, 3), 'PAGO');
 assert.equal(banco.read(8, 2), 'Cuota de febrero');
 const xml = await (await JSZip.loadAsync(readFileSync(out))).file('content.xml')!.async('string');
@@ -114,6 +114,65 @@ assert.deepEqual(migrado.datos.deudas.map(d => [d.lado, d.quien, d.movimientos.l
 const nuevo = await OdsDocument.open(await guardar(migrado.registro, migrado.datos));
 assert.deepEqual(nuevo.sheetNames(), ['Ajustes', 'Debo · Banco · Casa', 'Debo · Hermana · Coche', 'Me deben · Prima · Viaje']);
 
+// cuentas: cada una, su hoja; los pagos y préstamos de las deudas pueden pasar por una (entra lo que me prestan o me
+// devuelven; sale lo que pago o presto) y se copian en su hoja para que el saldo cuadre; al leer, esas copias se saltan
+assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago'), tipoEnCuenta('meDeben', 'prestamo'), tipoEnCuenta('meDeben', 'pago')],
+  ['entrada', 'salida', 'salida', 'entrada']);
+{
+  const { registro: r, datos: dd } = await abrir(readFileSync('public/plantilla.ods'));
+  const santander: Cuenta = { id: nuevoId(), nombre: 'Santander', notas: '', movimientos: [{ fecha: '2026-01-01', concepto: 'Saldo inicial', tipo: 'entrada', importe: 1000, notas: '' }] };
+  const bbva: Cuenta = { id: nuevoId(), nombre: 'BBVA', notas: 'Compartida con Luis', movimientos: [{ fecha: '2026-03-05', concepto: 'Súper', tipo: 'salida', importe: 50, notas: '' }] };
+  dd.cuentas.push(santander, bbva);
+  dd.deudas.push(
+    deuda('debo', 'Banco', 'Casa', [mov('2026-01-01', 'prestamo', 5000, '', bbva.id), mov('2026-02-01', 'pago', 200, 'Cuota', bbva.id), mov('2026-03-01', 'pago', 200)]),
+    deuda('meDeben', 'Prima', 'Viaje', [mov('2026-01-10', 'prestamo', 400, '', santander.id), mov('2026-02-10', 'pago', 300, '', santander.id)]),
+  );
+  assert.equal(saldo(movimientosCuenta(santander, dd.deudas)), 1000 - 400 + 300);
+  assert.equal(saldo(movimientosCuenta(bbva, dd.deudas)), 5000 - 200 - 50);
+  const cu = await reabrir(await guardar(r, dd));
+  const dc = await OdsDocument.open(readFileSync(out));
+  assert.deepEqual(dc.sheetNames(), ['Ajustes', 'Debo · Banco · Casa', 'Me deben · Prima · Viaje', 'Cuenta · Santander', 'Cuenta · BBVA']);
+  const hb = dc.sheet('Cuenta · BBVA');
+  assert.deepEqual(hb.readRows(1, 1, 2, 3), [['CUENTA', 'BBVA'], ['NOTAS', 'Compartida con Luis'], ['SALDO', 4750]]);
+  assert.deepEqual(hb.readRows(5, 1, 6, 4).map(f => f.slice(1)), [
+    ['CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA'],
+    ['PRÉSTAMO', 'ENTRADA', 5000, null, 'Debo · Banco · Casa'],
+    ['Cuota', 'SALIDA', 200, null, 'Debo · Banco · Casa'],
+    ['Súper', 'SALIDA', 50, null, null],
+  ]);
+  assert.equal(dc.sheet('Debo · Banco · Casa').read(8, 6), 'BBVA');
+  const xc = await (await JSZip.loadAsync(readFileSync(out))).file('content.xml')!.async('string');
+  assert.equal(xc.split('table:formula="of:=SUMIF([.C6:').length - 1, 2, 'el saldo de cada cuenta es una fórmula');
+  // se lee igual: las copias de las deudas no se duplican en la cuenta, y cada pago sabe su cuenta
+  assert.deepEqual(cu.datos.cuentas.map(c => [c.nombre, c.notas, c.movimientos.length, saldo(movimientosCuenta(c, cu.datos.deudas))]),
+    [['Santander', '', 1, 900], ['BBVA', 'Compartida con Luis', 1, 4750]]);
+  const bbva2 = cu.datos.cuentas[1];
+  assert.deepEqual(cu.datos.deudas[0].movimientos.map(m => m.cuenta), [bbva2.id, bbva2.id, '']);
+  // guardar otra vez no duplica; renombrar la cuenta renombra su pestaña y lo escrito en las deudas
+  bbva2.nombre = 'BBVA común';
+  cu.datos.deudas[0].movimientos.pop();
+  cu.datos.deudas[0].movimientos.pop();
+  await guardar(cu.registro, cu.datos);
+  const dc2 = await OdsDocument.open(await guardar(cu.registro, cu.datos));
+  assert.deepEqual(dc2.sheetNames(), ['Ajustes', 'Debo · Banco · Casa', 'Me deben · Prima · Viaje', 'Cuenta · Santander', 'Cuenta · BBVA común']);
+  assert.equal(dc2.sheet('Debo · Banco · Casa').read(7, 6), 'BBVA común');
+  assert.equal(dc2.sheet('Cuenta · BBVA común').read(7, 2), 'Súper');
+  assert.equal(dc2.sheet('Cuenta · BBVA común').read(8, 1), null, 'no quedan filas de más');
+  // a mano: un nombre de cuenta que no existe crea la cuenta; «gasto» y un importe negativo son salidas
+  dc2.sheet('Debo · Banco · Casa').write(7, 6, 'Caja');
+  dc2.sheet('Cuenta · Santander').writeRows(10, 1, [['2026-04-01', 'Cajero', 'gasto', 20, null, null], ['2026-04-02', 'Comisión', null, -5, null, null]]);
+  const am = await abrir(await dc2.toBytes());
+  assert.deepEqual(am.datos.cuentas.map(c => c.nombre), ['Santander', 'BBVA común', 'Caja']);
+  assert.equal(am.datos.deudas[0].movimientos[0].cuenta, am.datos.cuentas[2].id);
+  assert.deepEqual(am.datos.cuentas[0].movimientos.slice(1).map(m => [m.tipo, m.importe]), [['salida', 20], ['salida', 5]]);
+  // borrar una cuenta borra su hoja
+  am.datos.cuentas = am.datos.cuentas.filter(c => c.nombre !== 'BBVA común');
+  const dc3 = await OdsDocument.open(await guardar(am.registro, am.datos));
+  assert.deepEqual(dc3.sheetNames(), ['Ajustes', 'Debo · Banco · Casa', 'Me deben · Prima · Viaje', 'Cuenta · Santander', 'Cuenta · Caja']);
+  // la IA ve las cuentas
+  assert.ok(textoDatos(am.datos, '2026-05-01').includes('- Santander: saldo'), textoDatos(am.datos, '2026-05-01'));
+}
+
 // estimación de cuándo queda saldada: al ritmo medio de los pagos desde el primero hasta hoy
 assert.equal(sumarMeses('2026-11', 3), '2027-02');
 const hipoteca = deuda('debo', 'Banco', 'Casa', [mov('2026-01-01', 'prestamo', 12000), mov('2026-02-01', 'pago', 500), mov('2026-03-01', 'pago', 500)]);
@@ -136,12 +195,12 @@ const lenta = estimar(deuda('debo', 'X', '', [mov('2020-01-01', 'prestamo', 1e6)
 assert.ok(lenta.tipo === 'estimada' && lenta.meses === 1200);
 
 // los datos para la IA: cifras, estimación, movimientos y totales; recortados si son muchos
-const paraIA = textoDatos({ deudas: [hipoteca], ajustes: datos.ajustes }, '2026-04-01').replace(/\s+/g, ' ');
+const paraIA = textoDatos({ deudas: [hipoteca], cuentas: [], ajustes: datos.ajustes }, '2026-04-01').replace(/\s+/g, ' ');
 assert.ok(paraIA.includes('Banco · Casa: prestado 12.000,00 €, devuelto 1000,00 €, pendiente 11.000,00 €.'), paraIA);
 assert.ok(paraIA.includes('Estimación: Al ritmo de 515,89 €'));
 assert.ok(paraIA.includes('01/02/2026 pago 500,00 €'));
 assert.ok(paraIA.includes('TOTALES: debo 11.000,00 €; me deben 0,00 €'));
-const muchas = { deudas: Array.from({ length: 40 }, (_, i) => deuda('debo', `Persona ${i}`, 'Algo', Array.from({ length: 30 }, (_, j) => mov(`2026-01-${String(j % 28 + 1).padStart(2, '0')}`, j ? 'pago' : 'prestamo', 100)))), ajustes: datos.ajustes };
+const muchas = { deudas: Array.from({ length: 40 }, (_, i) => deuda('debo', `Persona ${i}`, 'Algo', Array.from({ length: 30 }, (_, j) => mov(`2026-01-${String(j % 28 + 1).padStart(2, '0')}`, j ? 'pago' : 'prestamo', 100)))), cuentas: [], ajustes: datos.ajustes };
 const versiones = versionesDatos(muchas, '2026-04-01');
 assert.ok(versiones.every(v => v.length <= 9000) || versiones.length === 1);
 assert.ok(versiones[versiones.length - 1].includes('Persona 39'), 'aunque se recorte, salen todas las deudas');

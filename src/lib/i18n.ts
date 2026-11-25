@@ -19,6 +19,7 @@ const es = {
     estadisticas: ['Estadísticas', 'Gráficas'],
     debo: ['Debo', 'Debo'],
     meDeben: ['Me deben', 'Me deben'],
+    cuentas: ['Cuentas', 'Cuentas'],
     ajustes: ['Ajustes', 'Ajustes'],
   },
 
@@ -171,7 +172,7 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     conceptoPrestamo: 'Para el coche',
     repetida: 'Ya tienes una deuda con ese nombre y motivo: ábrela para apuntar en ella, o cambia el motivo.',
     renombrarNota: 'El cambio se aplica a todos sus movimientos.',
-    confirmarEliminarDeuda: (nombre: string, n: number) => `¿Eliminar «${nombre}» con ${plural(n, 'su movimiento', 'sus movimientos')}?`,
+    confirmarEliminarDeuda: (nombre: string, n: number) => `¿Eliminar «${nombre}» con ${n === 1 ? 'su movimiento' : `sus ${n} movimientos`}?`,
     confirmarEliminarMov: (nombre: string, importe: string) => `¿Eliminar «${nombre}» (${importe})?`,
     quedaPorDevolver: 'Queda por devolver',
     saldada: 'Saldada: no queda nada pendiente.',
@@ -190,6 +191,49 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     saldadas: 'Saldadas',
     ultimaVez: (f: string) => `última vez el ${f}`,
     ver: 'Ver',
+    cuentaEntra: 'A qué cuenta entra',
+    cuentaSale: 'De qué cuenta sale',
+    sinCuenta: 'Ninguna',
+    sinCuentasNota: 'Si creas tus cuentas (Santander, BBVA…) en la pestaña Cuentas, aquí podrás decir de dónde sale o adónde va el dinero.',
+    aCuenta: (cuenta: string) => `a ${cuenta}`,
+    desdeCuenta: (cuenta: string) => `desde ${cuenta}`,
+  },
+
+  cuentas: {
+    titulo: 'Mis cuentas',
+    nueva: 'Nueva cuenta',
+    editar: 'Editar cuenta',
+    nombre: 'Nombre',
+    nombreEj: 'Santander',
+    notas: 'Notas',
+    notasEj: 'Compartida con Luis',
+    inicial: 'Dinero que tiene ahora (€)',
+    inicialNota: 'Se apunta como primera entrada. Puedes dejarlo vacío.',
+    saldoInicial: 'Saldo inicial',
+    fecha: 'Fecha',
+    repetida: 'Ya tienes una cuenta con ese nombre.',
+    vacio: 'No tienes ninguna cuenta. Crea una por cada sitio donde tengas dinero (Santander, BBVA, la compartida con un amigo…): '
+      + 'al apuntar un pago o un préstamo podrás decir de qué cuenta sale o a cuál entra.',
+    saldo: 'Saldo',
+    enTotal: (importe: string, n: number) => `${importe} en ${plural(n, 'cuenta', 'cuentas')}`,
+    movimientos: (n: number) => plural(n, 'movimiento', 'movimientos'),
+    anadir: 'Añadir dinero',
+    quitar: 'Quitar dinero',
+    tipo: { entrada: 'Entrada', salida: 'Salida' },
+    editarMov: 'Editar movimiento',
+    conceptoEntrada: 'Nómina',
+    conceptoSalida: 'Compra del súper',
+    saldoTras: (importe: string) => `saldo ${importe}`,
+    deDeuda: 'Deuda',
+    deDeudaNota: 'Viene de una deuda: se cambia desde ella.',
+    verDeuda: 'Ver deuda',
+    sinMovs: 'Todavía no tiene movimientos.',
+    cambiarNombre: 'Cambiar nombre o notas',
+    eliminar: 'Eliminar la cuenta',
+    confirmarEliminar: (nombre: string, n: number, deDeudas: number) => `¿Eliminar la cuenta «${nombre}»${n ? ` con ${n === 1 ? 'su movimiento' : `sus ${n} movimientos`}` : ''}?`
+      + (deDeudas ? ` ${deDeudas === 1 ? 'El pago o préstamo de tus deudas que pasaba por ella se queda' : `Los ${deDeudas} pagos o préstamos de tus deudas que pasaban por ella se quedan`}, pero sin cuenta.` : ''),
+    confirmarEliminarMov: (nombre: string, importe: string) => `¿Eliminar «${nombre}» (${importe})?`,
+    negativo: 'En números rojos',
   },
 
   resumen: {
@@ -203,6 +247,8 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     noDebes: 'No debes nada.',
     nadieTeDebe: 'Nadie te debe nada.',
     total: (importe: string) => `Total ${importe}`,
+    cuentas: 'En mis cuentas',
+    verCuentas: 'Ver cuentas →',
   },
 
   ajustes: {
@@ -214,7 +260,8 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     idiomaNota: 'Se guarda en el archivo (fila IDIOMA de Ajustes). Sus hojas y columnas siguen en español.',
     ayudaHoja: 'En Hojas de cálculo de Google cada deuda es una pestaña. Arriba van QUIÉN, MOTIVO, LADO («DEBO» o «ME DEBEN») y '
       + 'PENDIENTE (se calcula solo); desde la fila 7, un movimiento por fila: FECHA, CONCEPTO, TIPO («PRÉSTAMO» o «PAGO»), IMPORTE, '
-      + 'NOTAS. Puedes cambiar los datos y el nombre de la pestaña a mano, pero no muevas esas celdas ni el orden de las columnas.',
+      + 'NOTAS y CUENTA. Cada cuenta es otra pestaña: CUENTA, NOTAS y SALDO arriba y, desde la fila 6, sus movimientos (TIPO «ENTRADA» '
+      + 'o «SALIDA»); las filas con DEUDA son copia de los pagos y préstamos de tus deudas, y se cambian en la deuda. Puedes cambiar los datos y el nombre de la pestaña a mano, pero no muevas esas celdas ni el orden de las columnas.',
   },
 
   elegirDrive: {
@@ -358,6 +405,8 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     omitidos: (n: number) => `(${plural(n, 'movimiento anterior omitido', 'movimientos anteriores omitidos')})`,
     prestamo: 'préstamo',
     pago: 'pago',
+    cuentas: 'CUENTAS (dinero que tiene el usuario):',
+    cuenta: (nombre: string, saldo: string, notas: string) => `- ${nombre}${notas ? ` (${notas})` : ''}: saldo ${saldo}.`,
     totales: (debo: string, meDeben: string, balance: string) => `TOTALES: debo ${debo}; me deben ${meDeben}; balance (me deben − debo) ${balance}.`,
   },
 
@@ -389,6 +438,7 @@ const en: Textos = {
     estadisticas: ['Statistics', 'Stats'],
     debo: ['I owe', 'I owe'],
     meDeben: ['Owed to me', 'Owed me'],
+    cuentas: ['Accounts', 'Accounts'],
     ajustes: ['Settings', 'Settings'],
   },
 
@@ -559,6 +609,49 @@ To restore it, download the attached file and open it in the web app or LibreOff
     saldadas: 'Settled',
     ultimaVez: (f: string) => `last entry on ${f}`,
     ver: 'View',
+    cuentaEntra: 'Into which account',
+    cuentaSale: 'From which account',
+    sinCuenta: 'None',
+    sinCuentasNota: 'If you create your accounts (Santander, BBVA…) in the Accounts tab, you can say here where the money comes from or goes to.',
+    aCuenta: (cuenta: string) => `into ${cuenta}`,
+    desdeCuenta: (cuenta: string) => `from ${cuenta}`,
+  },
+
+  cuentas: {
+    titulo: 'My accounts',
+    nueva: 'New account',
+    editar: 'Edit account',
+    nombre: 'Name',
+    nombreEj: 'Santander',
+    notas: 'Notes',
+    notasEj: 'Shared with Luis',
+    inicial: 'Money in it now (€)',
+    inicialNota: 'It’s added as the first deposit. You can leave it empty.',
+    saldoInicial: 'Opening balance',
+    fecha: 'Date',
+    repetida: 'You already have an account with that name.',
+    vacio: 'You have no accounts. Create one for each place you keep money (Santander, BBVA, the one shared with a friend…): '
+      + 'when you add a payment or a loan you can say which account it comes from or goes into.',
+    saldo: 'Balance',
+    enTotal: (importe: string, n: number) => `${importe} across ${n} ${n === 1 ? 'account' : 'accounts'}`,
+    movimientos: (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`,
+    anadir: 'Add money',
+    quitar: 'Take money out',
+    tipo: { entrada: 'Money in', salida: 'Money out' },
+    editarMov: 'Edit entry',
+    conceptoEntrada: 'Salary',
+    conceptoSalida: 'Groceries',
+    saldoTras: (importe: string) => `balance ${importe}`,
+    deDeuda: 'Debt',
+    deDeudaNota: 'It comes from a debt: change it there.',
+    verDeuda: 'View debt',
+    sinMovs: 'No entries yet.',
+    cambiarNombre: 'Change name or notes',
+    eliminar: 'Delete the account',
+    confirmarEliminar: (nombre: string, n: number, deDeudas: number) => `Delete the account “${nombre}”${n ? ` and its ${n === 1 ? 'entry' : `${n} entries`}` : ''}?`
+      + (deDeudas ? ` ${deDeudas === 1 ? 'The debt payment or loan that went through it stays' : `The ${deDeudas} debt payments or loans that went through it stay`}, but with no account.` : ''),
+    confirmarEliminarMov: (nombre: string, importe: string) => `Delete “${nombre}” (${importe})?`,
+    negativo: 'Overdrawn',
   },
 
   resumen: {
@@ -572,6 +665,8 @@ To restore it, download the attached file and open it in the web app or LibreOff
     noDebes: 'You don’t owe anything.',
     nadieTeDebe: 'Nobody owes you anything.',
     total: (importe: string) => `Total ${importe}`,
+    cuentas: 'In my accounts',
+    verCuentas: 'See accounts →',
   },
 
   ajustes: {
@@ -583,7 +678,9 @@ To restore it, download the attached file and open it in the web app or LibreOff
     idiomaNota: 'It’s saved in the file (IDIOMA row in Ajustes). Its sheets and columns stay in Spanish.',
     ayudaHoja: 'In Google Sheets each debt is a tab. At the top are QUIÉN (who), MOTIVO (reason), LADO («DEBO» I owe or «ME DEBEN» '
       + 'owed to me) and PENDIENTE (outstanding, calculated by itself); from row 7, one entry per row: FECHA (date), CONCEPTO (description), '
-      + 'TIPO («PRÉSTAMO» loan or «PAGO» payment), IMPORTE (amount), NOTAS (notes). You can edit the data and rename the tab by hand, '
+      + 'TIPO («PRÉSTAMO» loan or «PAGO» payment), IMPORTE (amount), NOTAS (notes) and CUENTA (account). Each account is another tab: '
+      + 'CUENTA, NOTAS and SALDO (balance) at the top and, from row 6, its entries (TIPO «ENTRADA» in or «SALIDA» out); rows with DEUDA '
+      + 'are copies of your debts’ payments and loans, and are changed in the debt. You can edit the data and rename the tab by hand, '
       + 'but don’t move those cells or reorder the columns.',
   },
 
@@ -725,6 +822,8 @@ To restore it, download the attached file and open it in the web app or LibreOff
     omitidos: (n: number) => `(${n} earlier ${n === 1 ? 'entry' : 'entries'} left out)`,
     prestamo: 'loan',
     pago: 'payment',
+    cuentas: 'ACCOUNTS (money the user has):',
+    cuenta: (nombre: string, saldo: string, notas: string) => `- ${nombre}${notas ? ` (${notas})` : ''}: balance ${saldo}.`,
     totales: (debo: string, meDeben: string, balance: string) => `TOTALS: I owe ${debo}; I’m owed ${meDeben}; balance (owed to me − I owe) ${balance}.`,
   },
 

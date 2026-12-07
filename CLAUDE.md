@@ -96,6 +96,13 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
     despliega en la lista; «Volver a pendientes» lo deshace y los devuelve a su cargo. Pasar uno solo no junta. En la hoja, el detalle va en las filas de justo
     debajo con TIPO «DETALLE SALIDA/ENTRADA» (ninguna fórmula lo cuenta; comprobado con LibreOffice); al leer, cada
     DETALLE va con el movimiento de encima (si no hay, es un movimiento normal).
+  - **Traspasos entre cuentas** (lo pidió el usuario): `MovCuenta.traspaso` = id de la cuenta de destino, solo en
+    salidas que no están pendientes ni son sumas. Vive en la cuenta de origen (se edita allí; botón «Traspasar», o el
+    campo «A la cuenta» al editar una salida); `movimientosCuenta(c, deudas, cuentas)` le pone a la de destino una
+    entrada con `desde` (pastilla «← Origen», «Ver traspaso»). En la hoja, columna H (TRASPASO): en la salida, el
+    destino; en la de destino va copiada como ENTRADA con el origen, para que el SALDO cuadre, y al leer se salta. Si
+    una entrada con TRASPASO no tiene su salida en la otra cuenta (fecha + importe), se le crea allí (escrito a mano).
+    Borrar una cuenta deja sus traspasos en la otra como entrada o salida normal (su saldo no cambia).
 - Lectura tolerante a lo editado a mano en Hojas de cálculo: fechas como texto (`7/10/26`), importes como texto
   (`12,50 €`), TIPO que empiece por «pag» = pago, lo demás préstamo.
 - **Acceso a Drive igual que Celestina** (elegido por el usuario frente al Google Picker): permiso `drive.file`, la
@@ -168,13 +175,15 @@ doble guardado y lo escrito a mano; recorrido en Chrome headless a 1280 y 390 px
 BBVA, pago desde él, préstamo y devolución por el Santander, quitar dinero, «Ver deuda», resumen, descarga, borrar una
 cuenta) sin errores de consola ni scroll horizontal. Pendientes: test (saldo, previsto, hoja, lectura a mano, IA) y
 recorrido (apuntar dos, ver saldo y previsto, resumen, pasar todo al saldo con fecha) a 1280 y 390 px.
+Traspasos (2026-12-07): test (saldos, hoja con la copia, ida y vuelta sin duplicar, escrito a mano) y recorrido en
+Chrome headless a 1280 y 390 px (traspasar, ver en origen y destino, «Ver traspaso») sin errores ni scroll horizontal.
 
 ## Pendiente / ideas
 
 - El cliente OAuth de `.env.local` es el de Celestina (copiado): vale para `localhost:4321`; para publicar hay que
   añadir el nuevo origen en Google Cloud o crear otro cliente.
 - Ideas: cuotas fijas (p. ej. la hipoteca cada mes) apuntadas con un clic, fecha límite o intereses, exportar a CSV,
-  traspasos entre cuentas, cuentas en Estadísticas.
+  cuentas en Estadísticas.
 - **Caché global de bun dañada** (2026-10-23): con `~/.bun/install/cache` bun deja paquetes vacíos en `node_modules`
   (p. ej. `yargs-parser`) y `bun pm cache rm` da «Acceso denegado». Se instaló con `--cache-dir` en otra carpeta.
   Si vuelve a pasar, borrar esa caché a mano (cerrando antes lo que la use) o usar `--cache-dir`.

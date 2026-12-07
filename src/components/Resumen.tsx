@@ -31,7 +31,7 @@ export function Resumen({ datos, onIr, onIrCuenta }: Props) {
   const tMeDeben = total(meDeben);
   const neto = round2(tMeDeben - tDebo);
   const cuentas = datos.cuentas.map(c => {
-    const movs = movimientosCuenta(c, datos.deudas);
+    const movs = movimientosCuenta(c, datos.deudas, datos.cuentas);
     return { c, saldo: saldo(movs), pendiente: pendienteCuenta(movs) };
   });
   const tCuentas = round2(cuentas.reduce((s, x) => s + x.saldo, 0));

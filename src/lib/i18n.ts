@@ -230,8 +230,9 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     sinMovs: 'Todavía no tiene movimientos.',
     cambiarNombre: 'Cambiar nombre o notas',
     eliminar: 'Eliminar la cuenta',
-    confirmarEliminar: (nombre: string, n: number, deDeudas: number) => `¿Eliminar la cuenta «${nombre}»${n ? ` con ${n === 1 ? 'su movimiento' : `sus ${n} movimientos`}` : ''}?`
-      + (deDeudas ? ` ${deDeudas === 1 ? 'El pago o préstamo de tus deudas que pasaba por ella se queda' : `Los ${deDeudas} pagos o préstamos de tus deudas que pasaban por ella se quedan`}, pero sin cuenta.` : ''),
+    confirmarEliminar: (nombre: string, n: number, deDeudas: number, traspasos = 0) => `¿Eliminar la cuenta «${nombre}»${n ? ` con ${n === 1 ? 'su movimiento' : `sus ${n} movimientos`}` : ''}?`
+      + (deDeudas ? ` ${deDeudas === 1 ? 'El pago o préstamo de tus deudas que pasaba por ella se queda' : `Los ${deDeudas} pagos o préstamos de tus deudas que pasaban por ella se quedan`}, pero sin cuenta.` : '')
+      + (traspasos ? ` ${traspasos === 1 ? 'El traspaso con otra cuenta se queda en ella' : `Los ${traspasos} traspasos con otras cuentas se quedan en ellas`} como una entrada o salida normal.` : ''),
     confirmarEliminarMov: (nombre: string, importe: string) => `¿Eliminar «${nombre}» (${importe})?`,
     negativo: 'En números rojos',
     apuntarPendiente: 'Apuntar pendiente',
@@ -255,6 +256,16 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     verDetalle: (n: number) => `${n} movimientos`,
     detalleNota: 'Lo que forma esta suma (solo para consultarlo: no cuenta aparte en el saldo).',
     devolverPendientes: 'Volver a pendientes',
+    traspasar: 'Traspasar',
+    traspaso: 'Traspaso',
+    traspasoA: 'A la cuenta',
+    ningunaCuenta: 'Ninguna (sale sin más)',
+    traspasoNota: 'El dinero sale de esta cuenta y entra en la elegida. Se cambia o se borra desde aquí.',
+    conceptoTraspaso: 'Para el alquiler',
+    aCuenta: (nombre: string) => `→ ${nombre}`,
+    desdeCuenta: (nombre: string) => `← ${nombre}`,
+    desdeNota: 'Traspaso desde otra cuenta: se cambia desde ella.',
+    verTraspaso: 'Ver traspaso',
   },
 
   resumen: {
@@ -282,7 +293,7 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     ayudaHoja: 'En Hojas de cálculo de Google cada deuda es una pestaña. Arriba van QUIÉN, MOTIVO, LADO («DEBO» o «ME DEBEN») y '
       + 'PENDIENTE (se calcula solo); desde la fila 7, un movimiento por fila: FECHA, CONCEPTO, TIPO («PRÉSTAMO» o «PAGO»), IMPORTE, '
       + 'NOTAS y CUENTA. Cada cuenta es otra pestaña: CUENTA, NOTAS, SALDO y PREVISTO (con lo pendiente) arriba y, desde la fila 6, sus movimientos (TIPO «ENTRADA» '
-      + 'o «SALIDA», con « PENDIENTE» detrás si aún no ha tocado el saldo; «DETALLE …» debajo de una suma dice lo que la forma; CARGO, de qué cargo pendiente es); las filas con DEUDA son copia de los pagos y préstamos de tus deudas, y se cambian en la deuda. Puedes cambiar los datos y el nombre de la pestaña a mano, pero no muevas esas celdas ni el orden de las columnas.',
+      + 'o «SALIDA», con « PENDIENTE» detrás si aún no ha tocado el saldo; «DETALLE …» debajo de una suma dice lo que la forma; CARGO, de qué cargo pendiente es; TRASPASO, en una salida, la cuenta a la que va el dinero); las filas con TRASPASO en una entrada son copia del traspaso de otra cuenta, y las filas con DEUDA son copia de los pagos y préstamos de tus deudas, y se cambian en la deuda. Puedes cambiar los datos y el nombre de la pestaña a mano, pero no muevas esas celdas ni el orden de las columnas.',
   },
 
   elegirDrive: {
@@ -670,8 +681,9 @@ To restore it, download the attached file and open it in the web app or LibreOff
     sinMovs: 'No entries yet.',
     cambiarNombre: 'Change name or notes',
     eliminar: 'Delete the account',
-    confirmarEliminar: (nombre: string, n: number, deDeudas: number) => `Delete the account “${nombre}”${n ? ` and its ${n === 1 ? 'entry' : `${n} entries`}` : ''}?`
-      + (deDeudas ? ` ${deDeudas === 1 ? 'The debt payment or loan that went through it stays' : `The ${deDeudas} debt payments or loans that went through it stay`}, but with no account.` : ''),
+    confirmarEliminar: (nombre: string, n: number, deDeudas: number, traspasos = 0) => `Delete the account “${nombre}”${n ? ` and its ${n === 1 ? 'entry' : `${n} entries`}` : ''}?`
+      + (deDeudas ? ` ${deDeudas === 1 ? 'The debt payment or loan that went through it stays' : `The ${deDeudas} debt payments or loans that went through it stay`}, but with no account.` : '')
+      + (traspasos ? ` ${traspasos === 1 ? 'The transfer with another account stays there' : `The ${traspasos} transfers with other accounts stay there`} as a normal entry.` : ''),
     confirmarEliminarMov: (nombre: string, importe: string) => `Delete “${nombre}” (${importe})?`,
     negativo: 'Overdrawn',
     apuntarPendiente: 'Add pending',
@@ -695,6 +707,16 @@ To restore it, download the attached file and open it in the web app or LibreOff
     verDetalle: (n: number) => `${n} entries`,
     detalleNota: 'What makes up this total (for reference only: it doesn’t count separately in the balance).',
     devolverPendientes: 'Back to pending',
+    traspasar: 'Transfer',
+    traspaso: 'Transfer',
+    traspasoA: 'To account',
+    ningunaCuenta: 'None (just money out)',
+    traspasoNota: 'The money leaves this account and goes into the chosen one. Change or delete it from here.',
+    conceptoTraspaso: 'For the rent',
+    aCuenta: (nombre: string) => `→ ${nombre}`,
+    desdeCuenta: (nombre: string) => `← ${nombre}`,
+    desdeNota: 'Transfer from another account: change it there.',
+    verTraspaso: 'View transfer',
   },
 
   resumen: {
@@ -722,7 +744,7 @@ To restore it, download the attached file and open it in the web app or LibreOff
     ayudaHoja: 'In Google Sheets each debt is a tab. At the top are QUIÉN (who), MOTIVO (reason), LADO («DEBO» I owe or «ME DEBEN» '
       + 'owed to me) and PENDIENTE (outstanding, calculated by itself); from row 7, one entry per row: FECHA (date), CONCEPTO (description), '
       + 'TIPO («PRÉSTAMO» loan or «PAGO» payment), IMPORTE (amount), NOTAS (notes) and CUENTA (account). Each account is another tab: '
-      + 'CUENTA, NOTAS, SALDO (balance) and PREVISTO (with pending) at the top and, from row 6, its entries (TIPO «ENTRADA» in or «SALIDA» out, followed by « PENDIENTE» if it hasn’t hit the balance yet; «DETALLE …» under a total shows what makes it up; CARGO, which pending charge it belongs to); rows with DEUDA '
+      + 'CUENTA, NOTAS, SALDO (balance) and PREVISTO (with pending) at the top and, from row 6, its entries (TIPO «ENTRADA» in or «SALIDA» out, followed by « PENDIENTE» if it hasn’t hit the balance yet; «DETALLE …» under a total shows what makes it up; CARGO, which pending charge it belongs to; TRASPASO, on money out, the account the money goes to); rows with TRASPASO on money in are copies of another account’s transfer, and rows with DEUDA'
       + 'are copies of your debts’ payments and loans, and are changed in the debt. You can edit the data and rename the tab by hand, '
       + 'but don’t move those cells or reorder the columns.',
   },

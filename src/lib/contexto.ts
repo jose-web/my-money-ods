@@ -52,7 +52,7 @@ export function textoDatos(datos: Datos, hoy: string, maxMovs = Infinity): strin
   };
   const total = (l: Lado) => round2(lado(l).reduce((s, x) => s + Math.max(0, cifras(x).pendiente), 0));
   const cuentas = datos.cuentas.map(c => {
-    const movs = movimientosCuenta(c, datos.deudas);
+    const movs = movimientosCuenta(c, datos.deudas, datos.cuentas);
     const p = pendienteCuenta(movs);
     return t.ia.cuenta(c.nombre, eur(saldo(movs)), c.notas, p ? eur(p) : '', eur(previsto(movs)));
   });

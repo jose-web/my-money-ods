@@ -35,6 +35,7 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
 | `src/components/Cuentas.tsx` | Cuentas (Santander, BBVA…): tarjetas con su saldo y, al abrir una, sus movimientos propios (editables) y los de las deudas que pasan por ella (con «Ver deuda») |
 | `src/components/AjustesForm.tsx` | Hoja Ajustes (solo el correo de las copias) |
 | `src/components/{Selector,ModalFormulario,ModalCorreo,ElegirDrive,PaginaDrive}.tsx`, `ui.ts` | Del original |
+| `src/lib/compartir.ts` | Una deuda en texto para mandarla (`textoCompartir`): cifras y desglose |
 | `src/lib/estimacion.ts` | Cuándo quedará saldada una deuda (`estimar`), calculado con código |
 | `src/lib/ia.ts` | Prompt API de Chrome (Gemini Nano): estado, sesión, respuesta por trozos; API actual y antigua |
 | `src/lib/contexto.ts` | Los datos en texto para la IA (`textoDatos`, `versionesDatos`) y la frase de la estimación |
@@ -103,6 +104,12 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
     destino; en la de destino va copiada como ENTRADA con el origen, para que el SALDO cuadre, y al leer se salta. Si
     una entrada con TRASPASO no tiene su salida en la otra cuenta (fecha + importe), se le crea allí (escrito a mano).
     Borrar una cuenta deja sus traspasos en la otra como entrada o salida normal (su saldo no cambia).
+- **Compartir una deuda** (lo pidió el usuario: «cómo va» con el desglose): botón «Compartir» en la deuda abierta. Texto
+  plano (`textoCompartir`; *asteriscos* = negrita en WhatsApp): título motivo · quién, prestado, devuelto (%), lo que
+  queda y cada movimiento en orden de fecha con tipo neutro (Préstamo/Devolución, se lee bien desde los dos lados),
+  concepto, importe, lo que quedaba y sus notas. **Sin la estimación** (el usuario pidió quitarla). Casilla para quitar
+  las notas (pueden ser privadas); el texto se puede retocar (cambiar la casilla lo vuelve a escribir). No lleva cuentas ni hace caso del
+  filtro por mes. `navigator.share` y, si no hay (Firefox de escritorio), el botón principal copia; «Copiar» siempre.
 - Lectura tolerante a lo editado a mano en Hojas de cálculo: fechas como texto (`7/10/26`), importes como texto
   (`12,50 €`), TIPO que empiece por «pag» = pago, lo demás préstamo.
 - **Acceso a Drive igual que Celestina** (elegido por el usuario frente al Google Picker): permiso `drive.file`, la
@@ -177,6 +184,9 @@ cuenta) sin errores de consola ni scroll horizontal. Pendientes: test (saldo, pr
 recorrido (apuntar dos, ver saldo y previsto, resumen, pasar todo al saldo con fecha) a 1280 y 390 px.
 Traspasos (2026-12-07): test (saldos, hoja con la copia, ida y vuelta sin duplicar, escrito a mano) y recorrido en
 Chrome headless a 1280 y 390 px (traspasar, ver en origen y destino, «Ver traspaso») sin errores ni scroll horizontal.
+Compartir (2026-12-07): test del texto (orden, quedaba, notas, sin estimación, inglés) y recorrido a 1280 y 390 px (abrir,
+quitar notas, copiar al portapapeles). **Sin probar el menú de compartir de un móvil real.** Con `bun run dev`, la
+barra de Astro tapa las pestañas de abajo en móvil (en Playwright, `dispatchEvent('click')`).
 
 ## Pendiente / ideas
 

@@ -371,6 +371,27 @@ Para recuperarla, descarga el archivo adjunto y ábrelo en la web, en LibreOffic
     quitar: 'Ver todos los meses',
   },
 
+  compartir: {
+    boton: 'Compartir',
+    titulo: 'Compartir cómo va',
+    nota: 'Puedes cambiar el texto antes de mandarlo. No lleva tus cuentas.',
+    conNotas: 'Incluir las notas de cada movimiento',
+    copiar: 'Copiar',
+    copiado: 'Copiado: pégalo donde quieras.',
+    noCopiar: 'No se ha podido copiar: selecciona el texto y cópialo a mano.',
+    falloCompartir: (m: string) => `No se ha podido compartir (${m}). Prueba con «Copiar».`,
+    // el texto que se manda
+    aFecha: (f: string) => `Cómo va a ${f}`,
+    prestado: 'Prestado',
+    devuelto: 'Devuelto',
+    queda: 'Queda por devolver',
+    desglose: 'Desglose',
+    tipo: { prestamo: 'Préstamo', pago: 'Devolución' },
+    sinFecha: 'sin fecha',
+    quedaTras: (importe: string) => `quedaban ${importe}`,
+    etiquetaNota: 'Nota',
+  },
+
   estimacion: {
     titulo: 'Estimación',
     saldada: 'Saldada.',
@@ -822,6 +843,26 @@ To restore it, download the attached file and open it in the web app or LibreOff
     sinDeudas: 'No debts with entries in that month.',
     movimientos: (mes: string) => `Entries in ${mes}`,
     quitar: 'Show all months',
+  },
+
+  compartir: {
+    boton: 'Share',
+    titulo: 'Share progress',
+    nota: 'You can change the text before sending it. It doesn’t include your accounts.',
+    conNotas: 'Include each entry’s notes',
+    copiar: 'Copy',
+    copiado: 'Copied: paste it wherever you like.',
+    noCopiar: 'Couldn’t copy: select the text and copy it by hand.',
+    falloCompartir: (m: string) => `Couldn’t share (${m}). Try “Copy”.`,
+    aFecha: (f: string) => `Progress as of ${f}`,
+    prestado: 'Lent',
+    devuelto: 'Paid back',
+    queda: 'Still to pay back',
+    desglose: 'Breakdown',
+    tipo: { prestamo: 'Loan', pago: 'Repayment' },
+    sinFecha: 'no date',
+    quedaTras: (importe: string) => `${importe} left`,
+    etiquetaNota: 'Note',
   },
 
   estimacion: {

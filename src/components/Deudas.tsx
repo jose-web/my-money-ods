@@ -2,11 +2,13 @@
 // Un lado de las cuentas (lo que debo, o lo que me deben): la lista de deudas (el banco por la casa, mi prima por
 // las vacaciones…) con lo que queda de cada una y, al abrir una, sus préstamos y pagos con lo que quedaba después
 // de cada uno. Todo se edita en modales. Cada deuda es una hoja del archivo (ver src/lib/registro.ts).
+// «Compartir» manda cómo va una deuda en texto, con su desglose (ver src/lib/compartir.ts).
 import { useState } from 'preact/hooks';
 import { cifras, claveDeuda, hoy, mesDe, mesesCon, nuevoId, porFecha, round2, tipoEnCuenta, totalesDe, type Cuenta, type Deuda, type Lado, type Movimiento, type Tipo } from '../lib/registro.ts';
 import { eur, fecha, mayuscula, mesAnio, numeroEditable, parseNum } from '../lib/format.ts';
 import { estimar } from '../lib/estimacion.ts';
 import { detalleEstimacion, fraseEstimacion, textoDeuda } from '../lib/contexto.ts';
+import { textoCompartir, tituloCompartir, type OpcionesCompartir } from '../lib/compartir.ts';
 import { preguntarUnaVez } from '../lib/ia.ts';
 import { idioma, t } from '../lib/i18n.ts';
 import { TextoIA } from './Chat.tsx';
@@ -48,6 +50,14 @@ interface EdicionMov {
   importe: string;
 }
 
+/** La deuda que se va a compartir: el texto (que se puede retocar) y qué lleva; `aviso`, lo que pasó al copiar. */
+interface Compartir {
+  x: Deuda;
+  op: OpcionesCompartir;
+  texto: string;
+  aviso: string;
+}
+
 const pastilla = 'rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap';
 const tarjeta = 'flex cursor-pointer flex-col gap-1 rounded-xl border border-line bg-paper p-4.5 text-left transition hover:border-ink';
 
@@ -74,6 +84,7 @@ export function Deudas({ lado, deudas, onChange, cuentas, abierta, onAbrir, mes,
   const [deuda, setDeuda] = useState<EdicionDeuda | null>(null);
   const [mov, setMov] = useState<EdicionMov | null>(null);
   const [explicacion, setExplicacion] = useState<Explicacion | null>(null);
+  const [compartir, setCompartir] = useState<Compartir | null>(null);
   const ia = usarIA();
   // textos de este lado
   const l = t.deudas[lado];
@@ -122,6 +133,31 @@ export function Deudas({ lado, deudas, onChange, cuentas, abierta, onAbrir, mes,
       cambiarDeuda(deuda.id, x => ({ ...x, quien, motivo }));
     }
     setDeuda(null);
+  }
+
+  // ------------------------------------------------------------ compartir cómo va
+  // sin `navigator.share` (Firefox de escritorio), el botón principal copia
+  const puedeCompartir = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  /** Con otras opciones el texto se vuelve a escribir (lo retocado a mano se pierde). */
+  const abrirCompartir = (x: Deuda, op: OpcionesCompartir) => setCompartir({ x, op, texto: textoCompartir(x, hoy(), op), aviso: '' });
+  async function copiar() {
+    if (!compartir) return;
+    try {
+      await navigator.clipboard.writeText(compartir.texto);
+      setCompartir({ ...compartir, aviso: t.compartir.copiado });
+    } catch {
+      setCompartir({ ...compartir, aviso: t.compartir.noCopiar });
+    }
+  }
+  async function enviar() {
+    if (!compartir) return;
+    if (!puedeCompartir) return copiar();
+    try {
+      await navigator.share({ title: tituloCompartir(compartir.x), text: compartir.texto });
+      setCompartir(null);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setCompartir({ ...compartir, aviso: t.compartir.falloCompartir((e as Error).message) });
+    }
   }
 
   function eliminarDeuda(x: Deuda) {
@@ -177,6 +213,26 @@ export function Deudas({ lado, deudas, onChange, cuentas, abierta, onAbrir, mes,
   // ------------------------------------------------------------ modales
   const modales = (
     <>
+      {compartir && (
+        <ModalFormulario titulo={t.compartir.titulo} valido={!!compartir.texto.trim()} aceptar={puedeCompartir ? t.compartir.boton : t.compartir.copiar}
+          onAceptar={enviar} onCancelar={() => setCompartir(null)}>
+          <div class="flex flex-col gap-3">
+            <p class={`${muted} text-xs`}>{t.compartir.nota}</p>
+            <textarea class={`${input} min-h-72 resize-y font-[inherit] text-[13.5px] leading-relaxed`} rows={14} value={compartir.texto}
+              aria-label={t.compartir.titulo} onInput={e => setCompartir({ ...compartir, texto: e.currentTarget.value, aviso: '' })} />
+            <label class="flex cursor-pointer items-start gap-2.5 text-[13.5px]">
+              <input type="checkbox" class="mt-0.5 size-4 shrink-0 cursor-pointer accent-ink" checked={compartir.op.notas}
+                onChange={e => abrirCompartir(compartir.x, { notas: e.currentTarget.checked })} />
+              <span>{t.compartir.conNotas}</span>
+            </label>
+            <div class="flex flex-wrap items-center gap-3">
+              {puedeCompartir && <button type="button" class={btn('ghost', 'small')} onClick={copiar}>{t.compartir.copiar}</button>}
+              {compartir.aviso && <p class="text-[13px] text-ink-2" role="status">{compartir.aviso}</p>}
+            </div>
+          </div>
+        </ModalFormulario>
+      )}
+
       {deuda && (
         <ModalFormulario titulo={deuda.id === null ? l.nueva : t.deudas.editarDeuda} valido={deudaValida}
           onAceptar={aceptarDeuda} onCancelar={() => setDeuda(null)}>
@@ -271,6 +327,7 @@ export function Deudas({ lado, deudas, onChange, cuentas, abierta, onAbrir, mes,
           <div class="flex flex-wrap gap-2">
             <button class={btn()} onClick={() => abrirMov(-1, 'pago')}>{l.pagar}</button>
             <button class={btn('ghost')} onClick={() => abrirMov(-1, 'prestamo')}>{l.sumar}</button>
+            <button class={btn('ghost')} onClick={() => abrirCompartir(x, { notas: true })}>{t.compartir.boton}</button>
           </div>
         </div>
 

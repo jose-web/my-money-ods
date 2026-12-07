@@ -12,6 +12,7 @@ const { parseNum, numeroEditable } = await import('../src/lib/format.ts');
 const { estimar, sumarMeses } = await import('../src/lib/estimacion.ts');
 const { textoDatos, versionesDatos, fraseEstimacion } = await import('../src/lib/contexto.ts');
 const { rangoMeses, porMes, devuelto } = await import('../src/lib/estadisticas.ts');
+const { textoCompartir } = await import('../src/lib/compartir.ts');
 import type { Cuenta, Deuda, Lado, Movimiento } from '../src/lib/registro.ts';
 // el test va en español (en Node el idioma del sistema podría ser otro)
 setIdioma('es');
@@ -321,5 +322,30 @@ assert.deepEqual(['12.5', '1,000', '1,234.56', '1.234,56', '12,5'].map(parseNum)
 assert.equal(numeroEditable(650.5), '650.5');
 assert.equal(numeroEditable(0, true), '0.00');
 setIdioma('es');
+
+// compartir cómo va una deuda: cifras y desglose en orden de fecha, con lo que quedaba; las notas, si se piden
+{
+  const x = deuda('meDeben', 'Mi prima', 'Vacaciones', [
+    { ...mov('2026-06-10', 'pago', 150, 'Bizum'), notas: 'Me lo dio en mano' },
+    mov('2026-05-01', 'prestamo', 500, 'Vuelos'),
+    mov('2026-07-10', 'pago', 150),
+  ]);
+  // los importes llevan espacios duros
+  const duros = (s: string) => s.replace(/[  ]/g, ' ');
+  const texto = duros(textoCompartir(x, '2026-08-01', { notas: true }));
+  assert.ok(texto.startsWith('*Vacaciones · Mi prima*\nCómo va a 01/08/2026\n\nPrestado: 500,00 €\nDevuelto: 300,00 € (60 %)\n*Queda por devolver: 200,00 €*\n\n*Desglose*\n'), texto);
+  assert.ok(!texto.includes('Al ritmo'), 'sin la estimación');
+  assert.deepEqual(texto.split('*Desglose*\n')[1].split('\n'), [
+    '• 01/05/2026 — Préstamo · Vuelos: +500,00 € (quedaban 500,00 €)',
+    '• 10/06/2026 — Devolución · Bizum: −150,00 € (quedaban 350,00 €)',
+    '   Nota: Me lo dio en mano',
+    '• 10/07/2026 — Devolución: −150,00 € (quedaban 200,00 €)',
+  ]);
+  const corto = textoCompartir(x, '2026-08-01', { notas: false });
+  assert.ok(!corto.includes('Nota:'), corto);
+  setIdioma('en');
+  assert.ok(duros(textoCompartir(x, '2026-08-01', { notas: false })).includes('Repayment · Bizum: −€150.00 (€350.00 left)'));
+  setIdioma('es');
+}
 
 console.log(`ok · ${Math.round(performance.now() - t0)} ms · ${out}`);

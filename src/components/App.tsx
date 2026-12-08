@@ -30,7 +30,7 @@ const TABS: [Exclude<Tab, 'drive'>, string][] = [
   ['debo', 'M12 5v14M6 13l6 6 6-6'],
   ['meDeben', 'M12 19V5M6 11l6-6 6 6'],
   ['cuentas', 'M3 7.5h18V19H3zM3 7.5 6 4h12l3 3.5M16 13.25h2'],
-  ['personas', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c0-3.6 3.4-6 7.5-6s7.5 2.4 7.5 6'],
+  ['personas', 'M3.5 4h8l9 9-7.5 7.5-9-9zM8 8.5h.01'],
   ['ajustes', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4'],
 ];
 // Pestañas: píldoras en la barra superior; en tablet, en una fila propia; en móvil, barra fija abajo

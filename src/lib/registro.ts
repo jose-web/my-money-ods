@@ -16,7 +16,7 @@
 //                     2   NOTAS      Compartida con Luis
 //                     3   SALDO      =fórmula (entradas − salidas)
 //                     4   PREVISTO   =fórmula (el saldo contando también lo pendiente)
-//                     5   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  DEUDA  CARGO  TRASPASO  PERSONA  COBRADO  ← TIPO: ENTRADA | SALIDA
+//                     5   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  DEUDA  CARGO  TRASPASO  ETIQUETA  COBRADO  COBRADO EN  ← TIPO: ENTRADA | SALIDA
 //                     6…  un movimiento por fila                                         o ENTRADA/SALIDA PENDIENTE
 // Pendiente es lo que todavía no ha tocado el saldo (lo comprado con la tarjeta de crédito, que se carga a fin de mes):
 // va en la hoja con su TIPO acabado en «PENDIENTE», así la fórmula del SALDO no lo cuenta y la de PREVISTO sí.
@@ -31,8 +31,10 @@
 // porque se escribió a mano: entonces se pone allí). Un traspaso pendiente (SALIDA PENDIENTE con TRASPASO) va copiado
 // como ENTRADA PENDIENTE: cuenta en el PREVISTO de las dos y no en su SALDO.
 //
-// Hoja Personas: PERSONA  DESCRIPCIÓN  CONTACTO en la fila 1 y una persona por fila (las que te pagan cosas; los
-// movimientos de las cuentas las nombran en su columna PERSONA). Se crea con la primera.
+// Hoja Etiquetas: ETIQUETA  TIPO  DESCRIPCIÓN  CONTACTO en la fila 1 y una etiqueta por fila: TIPO PERSONA (alguien
+// que te paga cosas) o CATEGORÍA (la casa, la luz…: para saber cuánto gastas en ello). Los movimientos de las cuentas
+// las nombran en su columna ETIQUETA. Se crea con la primera. Antes era la hoja Personas (PERSONA  DESCRIPCIÓN
+// CONTACTO, todas personas): se lee igual y al guardar pasa a llamarse Etiquetas, con la columna TIPO.
 //
 // Una hoja es de deuda si tiene QUIÉN en A1 y LADO en A3: la web la reconoce por lo que tiene dentro, no por el
 // nombre de la pestaña, que se pone solo («Debo · Banco · Hipoteca de la casa») y se puede cambiar en Hojas de
@@ -116,12 +118,17 @@ export interface Deuda {
   movimientos: Movimiento[];
 }
 
+/** Persona: alguien que te paga cosas («Me lo ha pagado»). Categoría: algo en lo que gastas (la casa, la luz). */
+export type TipoFicha = 'persona' | 'categoria';
+
 /**
- * La ficha de una persona que te paga cosas (ver `MovCuenta.persona`). Los movimientos la nombran por su nombre (sin
+ * Una etiqueta (en pantalla, «Etiquetas»): una persona que te paga cosas o una categoría de gastos (ver
+ * `MovCuenta.persona`, que es donde un movimiento la nombra). Los movimientos la nombran por su nombre (sin
  * mayúsculas ni tildes): al cambiarle el nombre, se cambia también en ellos.
  */
 export interface FichaPersona {
   nombre: string;
+  tipo: TipoFicha;
   /** quién es: «Compañero de piso», «Mi hermano» */
   notas: string;
   /** teléfono, correo, Bizum… */
@@ -146,11 +153,16 @@ export interface Datos {
 }
 
 export const HOJA_AJUSTES = 'Ajustes';
-export const HOJA_PERSONAS = 'Personas';
-const CABECERA_PERSONAS = ['PERSONA', 'DESCRIPCIÓN', 'CONTACTO'];
+export const HOJA_ETIQUETAS = 'Etiquetas';
+const CABECERA_ETIQUETAS = ['ETIQUETA', 'TIPO', 'DESCRIPCIÓN', 'CONTACTO'];
+// la hoja de antes (solo personas): PERSONA  DESCRIPCIÓN  CONTACTO
+const HOJA_PERSONAS = 'Personas';
+const TIPO_FICHA_HOJA: Record<TipoFicha, string> = { persona: 'PERSONA', categoria: 'CATEGORÍA' };
+// a mano: lo que empiece por «cat» o «gast» es una categoría; lo demás, una persona
+const tipoFichaDe = (v: CellValue): TipoFicha => (/^(cat|gast)/.test(norm(str(v))) ? 'categoria' : 'persona');
 const CABECERA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'CUENTA'];
 const FICHA = ['QUIÉN', 'MOTIVO', 'LADO', 'PENDIENTE'];
-const CABECERA_CUENTA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA', 'CARGO', 'TRASPASO', 'PERSONA', 'COBRADO', 'COBRADO EN'];
+const CABECERA_CUENTA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA', 'CARGO', 'TRASPASO', 'ETIQUETA', 'COBRADO', 'COBRADO EN'];
 const FICHA_CUENTA = ['CUENTA', 'NOTAS', 'SALDO'];
 const TIPO_CUENTA_HOJA: Record<TipoCuenta, string> = { entrada: 'ENTRADA', salida: 'SALIDA' };
 const PENDIENTE_HOJA = 'PENDIENTE';
@@ -404,12 +416,16 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
     else if (key) ajustes[key] = str(valor);
   }
 
-  // las personas: una por fila desde la 2 (A1 = PERSONA); las que solo salen en movimientos, también
+  // las etiquetas: una por fila desde la 2; las que solo salen en movimientos, también
   const fichas: FichaPersona[] = [];
-  const sp = buscarHoja(ods, HOJA_PERSONAS);
-  if (sp && norm(str(sp.readRows(1, 1, 1, 1)[0][0])) === 'persona') {
-    for (const r of rowsOf(sp, 2, CABECERA_PERSONAS.length).rows) {
-      if (str(r[0])) fichas.push({ nombre: str(r[0]), notas: str(r[1]), contacto: str(r[2]) });
+  const se = hojaEtiquetas(ods);
+  if (se?.antigua) {
+    for (const r of rowsOf(se.sh, 2, 3).rows) {
+      if (str(r[0])) fichas.push({ nombre: str(r[0]), tipo: 'persona', notas: str(r[1]), contacto: str(r[2]) });
+    }
+  } else if (se) {
+    for (const r of rowsOf(se.sh, 2, CABECERA_ETIQUETAS.length).rows) {
+      if (str(r[0])) fichas.push({ nombre: str(r[0]), tipo: tipoFichaDe(r[1]), notas: str(r[2]), contacto: str(r[3]) });
     }
   }
 
@@ -435,16 +451,20 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
     sa.write(fila, 2, v || null);
   }
 
-  // las personas, en su hoja (se crea con la primera)
+  // las etiquetas, en su hoja (se crea con la primera; la hoja Personas de antes pasa a ser esta)
   const personas = conTodas(datos.personas, datos.cuentas);
-  let sp = buscarHoja(ods, HOJA_PERSONAS);
-  if (!sp && personas.length) sp = crearPersonas(ods);
-  // (una hoja Personas que no es la nuestra, con otra cosa en A1, no se toca)
-  if (sp && ['', 'persona'].includes(norm(str(sp.readRows(1, 1, 1, 1)[0][0])))) {
-    sp.writeRows(1, 1, [CABECERA_PERSONAS]);
-    const antes = rowsOf(sp, 2, CABECERA_PERSONAS.length).span;
-    const filas: CellValue[][] = personas.map(p => [p.nombre, p.notas || null, p.contacto || null]);
-    sp.writeRows(2, 1, rellenar(filas, antes, CABECERA_PERSONAS.length));
+  let se = hojaEtiquetas(ods);
+  if (se?.antigua && !buscarHoja(ods, HOJA_ETIQUETAS)) {
+    ods.renameSheet(se.sh.name, HOJA_ETIQUETAS);
+    se = { sh: buscarHoja(ods, HOJA_ETIQUETAS)!, antigua: true };
+  }
+  // (una hoja Etiquetas que no es la nuestra, con otra cosa en A1, no se toca)
+  if (!se && personas.length && !buscarHoja(ods, HOJA_ETIQUETAS)) se = { sh: crearEtiquetas(ods), antigua: false };
+  if (se) {
+    const antes = rowsOf(se.sh, 2, CABECERA_ETIQUETAS.length).span;
+    se.sh.writeRows(1, 1, [CABECERA_ETIQUETAS]);
+    const filas: CellValue[][] = personas.map(p => [p.nombre, TIPO_FICHA_HOJA[p.tipo], p.notas || null, p.contacto || null]);
+    se.sh.writeRows(2, 1, rellenar(filas, antes, CABECERA_ETIQUETAS.length));
   }
 
   // las deudas y cuentas borradas se llevan su hoja; las del formato antiguo, también (ya van en hojas propias)
@@ -588,10 +608,24 @@ function rellenar(filas: CellValue[][], hasta: number, cols: number): CellValue[
   return filas;
 }
 
-function crearPersonas(ods: OdsDocument): OdsSheet {
-  const sh = ods.addSheet(HOJA_PERSONAS, [{ columna: 'md-co-media' }, { columna: 'md-co-ancha' }, { columna: 'md-co-ancha' }]);
-  sh.writeRows(1, 1, [CABECERA_PERSONAS]);
-  CABECERA_PERSONAS.forEach((_, i) => sh.setStyle(1, i + 1, 'md-cab'));
+/**
+ * La hoja de las etiquetas: Etiquetas con A1 = ETIQUETA (o vacía), o con el formato de antes (A1 = PERSONA, sin
+ * TIPO: `antigua`), que se llamaba Personas. Si no hay ninguna así, null (una hoja con ese nombre y otra cosa dentro
+ * no es nuestra).
+ */
+function hojaEtiquetas(ods: OdsDocument): { sh: OdsSheet; antigua: boolean } | null {
+  const a1 = (sh: OdsSheet) => norm(str(sh.readRows(1, 1, 1, 1)[0][0]));
+  const e = buscarHoja(ods, HOJA_ETIQUETAS);
+  if (e && ['', 'etiqueta', 'persona'].includes(a1(e))) return { sh: e, antigua: a1(e) === 'persona' };
+  const p = buscarHoja(ods, HOJA_PERSONAS);
+  if (p && a1(p) === 'persona') return { sh: p, antigua: true };
+  return null;
+}
+
+function crearEtiquetas(ods: OdsDocument): OdsSheet {
+  const sh = ods.addSheet(HOJA_ETIQUETAS, [{ columna: 'md-co-media' }, { columna: 'md-co-media' }, { columna: 'md-co-ancha' }, { columna: 'md-co-ancha' }]);
+  sh.writeRows(1, 1, [CABECERA_ETIQUETAS]);
+  CABECERA_ETIQUETAS.forEach((_, i) => sh.setStyle(1, i + 1, 'md-cab'));
   return sh;
 }
 
@@ -731,10 +765,14 @@ export function conTodas(fichas: FichaPersona[], cuentas: Cuenta[]): FichaPerson
     const nombre = m.persona!.trim();
     if (vistas.has(clavePersona(nombre))) continue;
     vistas.add(clavePersona(nombre));
-    r.push({ nombre, notas: '', contacto: '' });
+    r.push({ nombre, tipo: 'persona', notas: '', contacto: '' });
   }
   return r;
 }
+
+/** El tipo de la etiqueta que lleva ese nombre (sin ficha, persona: es lo que era todo antes de haber categorías). */
+export const tipoFicha = (fichas: FichaPersona[], nombre: string): TipoFicha =>
+  fichas.find(f => clavePersona(f.nombre) === clavePersona(nombre))?.tipo ?? 'persona';
 
 /** Cambia el nombre de una persona en todos los movimientos que la nombran (también dentro de las sumas). */
 export function renombrarPersona(cuentas: Cuenta[], antes: string, despues: string): Cuenta[] {

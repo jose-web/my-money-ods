@@ -3,7 +3,7 @@
 // cada deuda; y, con un mes elegido, sus movimientos. Los gráficos son SVG a mano (sin librerías).
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cifras, clavePersona, hoy, mesDe, mesesCon, porFecha, totalesDe, type Datos, type Lado } from '../lib/registro.ts';
+import { cifras, clavePersona, conTodas, tipoFicha, hoy, mesDe, mesesCon, porFecha, totalesDe, type Datos, type Lado } from '../lib/registro.ts';
 import { devuelto, porMes, porPersona, rangoMeses, type Persona } from '../lib/estadisticas.ts';
 import { eur, eurCorto, fecha, mayuscula, mesAnio, mesCorto, porcentaje } from '../lib/format.ts';
 import { Selector } from './Selector.tsx';
@@ -50,9 +50,15 @@ export function Estadisticas({ datos, onIr, mes, onMes, onIrPersona }: Props) {
       )}
     </div>
   );
-  // lo que te pagan otros (ver la pestaña Personas); sale aunque no haya deudas
-  const personas = porPersona(datos.cuentas);
-  const seccionPersonas = personas.length > 0 && <Personas personas={personas} mes={mes} onIr={onIrPersona} />;
+  // lo que te pagan otros y lo gastado en cada categoría (ver la pestaña Etiquetas); sale aunque no haya deudas
+  const fichas = conTodas(datos.personas, datos.cuentas);
+  const etiquetas = porPersona(datos.cuentas);
+  const personas = etiquetas.filter(p => tipoFicha(fichas, p.nombre) === 'persona');
+  const categorias = etiquetas.filter(p => tipoFicha(fichas, p.nombre) === 'categoria').sort((a, b) => b.gastado - a.gastado);
+  const seccionPersonas = (personas.length > 0 || categorias.length > 0) && <>
+    {personas.length > 0 && <Personas personas={personas} mes={mes} onIr={onIrPersona} />}
+    {categorias.length > 0 && <Categorias categorias={categorias} mes={mes} onIr={onIrPersona} />}
+  </>;
   if (!meses.length) {
     return <div class="flex flex-col gap-5">{cabecera}{seccionPersonas || <section class={panel}><p class={empty}>{t.estadisticas.sinDatos}</p></section>}</div>;
   }
@@ -259,6 +265,57 @@ function Personas({ personas, mes, onIr }: { personas: Persona[]; mes: string; o
             </div>
           </div>
         ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Lo gastado en cada categoría de gastos (la casa, la luz: etiquetas de tipo categoría): el total, la media al mes y una
+ * tabla mes a mes (el mes elegido, resaltado). La columna de entradas (devoluciones) solo sale si hay alguna.
+ */
+function Categorias({ categorias, mes, onIr }: { categorias: Persona[]; mes: string; onIr(clave: string): void }) {
+  const total = Math.round(categorias.reduce((s, p) => s + p.gastado, 0) * 100) / 100;
+  return (
+    <section class={panel}>
+      <h2 class={h2}>{t.estadisticas.categorias}</h2>
+      <p class={`${muted} mb-1 text-[13px]`}>{t.estadisticas.categoriasNota}</p>
+      {categorias.length > 1 && <p class="mb-1 text-[13px] text-ink-2 tabular-nums">{t.estadisticas.categoriasTotal(eur(total))}</p>}
+      <div class="mt-4 flex flex-col gap-6">
+        {categorias.map(p => {
+          const entradas = p.cobrado > 0;
+          const media = p.meses.length ? Math.round((p.gastado / p.meses.length) * 100) / 100 : 0;
+          return (
+            <div key={p.nombre}>
+              <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <button class="min-w-0 cursor-pointer truncate text-left text-[15px] font-semibold hover:underline" onClick={() => onIr(clavePersona(p.nombre))}>{p.nombre}</button>
+                <p class="text-[13px] text-ink-2 tabular-nums">
+                  <b>{t.personas.gastado(eur(p.gastado))}</b> · {t.personas.mediaMes(eur(media))}
+                </p>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-[13px] tabular-nums">
+                  <thead>
+                    <tr class="text-left text-[11px] tracking-[.08em] text-muted uppercase">
+                      {[t.estadisticas.mes, t.personas.gastadoCol, ...(entradas ? [t.personas.entradasCol] : [])].map((h, i) => (
+                        <th key={h} class={`border-b border-line px-2 py-2 ${i ? 'text-right' : ''}`}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {p.meses.map(m => (
+                      <tr key={m.mes} class={m.mes === mes ? 'bg-field font-semibold' : ''}>
+                        <td class="border-b border-line px-2 py-1.5 whitespace-nowrap">{mayuscula(mesAnio(m.mes))}</td>
+                        <td class="border-b border-line px-2 py-1.5 text-right whitespace-nowrap">{eur(m.gastado)}</td>
+                        {entradas && <td class="border-b border-line px-2 py-1.5 text-right whitespace-nowrap">{eur(m.cobrado)}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </section>
   );

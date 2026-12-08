@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 Object.assign(globalThis, { DOMParser, XMLSerializer });
-const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe, movimientosCuenta, saldo, tipoEnCuenta, pendienteCuenta, previsto, juntar, conTodas, renombrarPersona } = await import('../src/lib/registro.ts');
+const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe, movimientosCuenta, saldo, tipoEnCuenta, pendienteCuenta, previsto, juntar, conTodas, renombrarPersona, tipoFicha } = await import('../src/lib/registro.ts');
 const { OdsDocument } = await import('../src/lib/ods.ts');
 const i18n = await import('../src/lib/i18n.ts');
 const { setIdioma } = i18n;
@@ -311,7 +311,7 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
   visa.movimientos = [juntar(visa.movimientos, '2026-03-31', 'Visa', 'Visa')];
   assert.deepEqual(porPersona(dd.cuentas), esperado);
   const dt = await OdsDocument.open(await guardar(r, dd));
-  assert.deepEqual(dt.sheet('Cuenta · Santander').readRows(5, 9, 2, 3), [['PERSONA', 'COBRADO'], [null, null], ['Chico', 20]]);
+  assert.deepEqual(dt.sheet('Cuenta · Santander').readRows(5, 9, 2, 3), [['ETIQUETA', 'COBRADO'], [null, null], ['Chico', 20]]);
   const lt = await abrir(await dt.toBytes());
   assert.deepEqual(porPersona(lt.datos.cuentas), esperado);
   assert.deepEqual(lt.datos.cuentas[0].movimientos[0].detalle!.map(x => [x.concepto, x.persona, x.cobrado]), [['Cena', 'Chico', 20], ['Regalo', 'chico', undefined], ['Mío', undefined, undefined]]);
@@ -363,7 +363,7 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
   assert.deepEqual(lm.datos.cuentas[0].movimientos.map(m => [m.concepto, m.importe, m.persona]), [['Bizum', 7, 'Ana']]);
 }
 
-// las fichas de las personas: hoja Personas; las que solo salen en movimientos también tienen ficha; cambiar el nombre
+// las etiquetas: hoja Etiquetas; las que solo salen en movimientos también tienen ficha (persona); cambiar el nombre
 {
   const { registro: r, datos: dd } = await abrir(readFileSync('public/plantilla.ods'));
   assert.deepEqual(dd.personas, []);
@@ -372,21 +372,41 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
     juntar([{ fecha: '2026-03-03', concepto: 'Cine', tipo: 'salida', importe: 8, notas: '', pendiente: true, persona: 'Jairo' }], '2026-03-31', 'Visa'),
     { fecha: '2026-03-04', concepto: 'Pan', tipo: 'salida', importe: 2, notas: '', pendiente: false, persona: 'Ana' },
   ] });
-  dd.personas = [{ nombre: 'Jairo', notas: 'Compañero de piso', contacto: '600 000 000' }];
-  assert.deepEqual(conTodas(dd.personas, dd.cuentas).map(p => p.nombre), ['Jairo', 'Ana']);
+  dd.cuentas[0].movimientos.push({ fecha: '2026-03-05', concepto: 'Luz', tipo: 'salida', importe: 40, notas: '', pendiente: false, persona: 'Casa' });
+  dd.personas = [{ nombre: 'Jairo', tipo: 'persona', notas: 'Compañero de piso', contacto: '600 000 000' }, { nombre: 'Casa', tipo: 'categoria', notas: 'Luz y agua', contacto: '' }];
+  assert.deepEqual(conTodas(dd.personas, dd.cuentas).map(p => [p.nombre, p.tipo]), [['Jairo', 'persona'], ['Casa', 'categoria'], ['Ana', 'persona']]);
+  assert.equal(tipoFicha(dd.personas, 'casa'), 'categoria');
+  assert.equal(tipoFicha(dd.personas, 'Nadie'), 'persona');
   const dt = await OdsDocument.open(await guardar(r, dd));
-  assert.deepEqual(dt.sheet('Personas').readRows(1, 1, 3, 3), [['PERSONA', 'DESCRIPCIÓN', 'CONTACTO'], ['Jairo', 'Compañero de piso', '600 000 000'], ['Ana', null, null]]);
+  assert.deepEqual(dt.sheet('Etiquetas').readRows(1, 1, 4, 4), [['ETIQUETA', 'TIPO', 'DESCRIPCIÓN', 'CONTACTO'], ['Jairo', 'PERSONA', 'Compañero de piso', '600 000 000'], ['Casa', 'CATEGORÍA', 'Luz y agua', null], ['Ana', 'PERSONA', null, null]]);
   const lt = await abrir(await dt.toBytes());
-  assert.deepEqual(lt.datos.personas, [{ nombre: 'Jairo', notas: 'Compañero de piso', contacto: '600 000 000' }, { nombre: 'Ana', notas: '', contacto: '' }]);
+  assert.deepEqual(lt.datos.personas, [{ nombre: 'Jairo', tipo: 'persona', notas: 'Compañero de piso', contacto: '600 000 000' }, { nombre: 'Casa', tipo: 'categoria', notas: 'Luz y agua', contacto: '' }, { nombre: 'Ana', tipo: 'persona', notas: '', contacto: '' }]);
+  lt.datos.cuentas[0].movimientos = lt.datos.cuentas[0].movimientos.filter(m => m.persona !== 'Casa');
   // renombrar: también dentro de las sumas, sin tocar a los demás
   const ren = renombrarPersona(lt.datos.cuentas, 'JAIRO', 'Jairo García');
   assert.deepEqual(ren[0].movimientos.map(m => [m.persona, m.detalle?.[0].persona]), [['Jairo García', undefined], ['Ana', undefined], [undefined, 'Jairo García']]);
   assert.equal(ren[0].movimientos[1], lt.datos.cuentas[0].movimientos[1]);
   // al quitar una ficha y guardar, la hoja no se queda con filas de antes
-  lt.datos.personas = [{ nombre: 'Ana', notas: '', contacto: '' }];
+  lt.datos.personas = [{ nombre: 'Ana', tipo: 'persona', notas: '', contacto: '' }];
   lt.datos.cuentas = [];
   const dt2 = await OdsDocument.open(await guardar(lt.registro, lt.datos));
-  assert.deepEqual(dt2.sheet('Personas').readRows(2, 1, 1, 3), [['Ana'], [null], [null]]);
+  assert.deepEqual(dt2.sheet('Etiquetas').readRows(2, 1, 1, 3), [['Ana'], [null], [null]]);
+}
+
+// la hoja Personas de antes (PERSONA  DESCRIPCIÓN  CONTACTO): se lee como personas y al guardar pasa a ser Etiquetas
+{
+  const doc = await OdsDocument.open(readFileSync('public/plantilla.ods'));
+  const sp = doc.addSheet('Personas', 3);
+  sp.writeRows(1, 1, [['PERSONA', 'DESCRIPCIÓN', 'CONTACTO'], ['Jairo', 'Compañero de piso', '600'], ['Ana', null, null]]);
+  const { registro: r, datos: dd } = await abrir(await doc.toBytes());
+  assert.deepEqual(dd.personas, [{ nombre: 'Jairo', tipo: 'persona', notas: 'Compañero de piso', contacto: '600' }, { nombre: 'Ana', tipo: 'persona', notas: '', contacto: '' }]);
+  dd.personas[1] = { ...dd.personas[1], tipo: 'categoria' };
+  const dt = await OdsDocument.open(await guardar(r, dd));
+  assert.ok(!dt.sheetNames().includes('Personas'));
+  assert.deepEqual(dt.sheet('Etiquetas').readRows(1, 1, 4, 3), [['ETIQUETA', 'TIPO', 'DESCRIPCIÓN', 'CONTACTO'], ['Jairo', 'PERSONA', 'Compañero de piso', '600'], ['Ana', 'CATEGORÍA', null, null]]);
+  // escrita a mano: «gastos» también es una categoría
+  dt.sheet('Etiquetas').write(3, 2, 'gastos');
+  assert.deepEqual((await abrir(await dt.toBytes())).datos.personas.map(p => p.tipo), ['persona', 'categoria']);
 }
 
 // estimación de cuándo queda saldada: al ritmo medio de los pagos desde el primero hasta hoy

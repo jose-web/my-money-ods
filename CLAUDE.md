@@ -32,7 +32,7 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
 | `src/components/Estadisticas.tsx` | Gráficos en SVG a mano (anillos, barras por mes, líneas de lo pendiente, progreso por deuda, tabla) y los movimientos del mes elegido |
 | `src/lib/estadisticas.ts` | Cifras de los gráficos: `rangoMeses`, `porMes`, `devuelto` |
 | `src/components/Deudas.tsx` | Un lado (`debo` o `meDeben`): tarjetas de deudas, saldadas aparte y, al abrir una, sus movimientos; modales de deuda y de movimiento |
-| `src/components/Personas.tsx` | Personas que te pagan cosas: fichas (nombre, descripción, contacto; renombrar cambia sus movimientos) y, al abrir una, lo que le has sacado, mes a mes y sus movimientos |
+| `src/components/Personas.tsx` | Pestaña **Etiquetas** (antes Personas; el código sigue diciendo «persona»): fichas de personas que te pagan cosas y de categorías de gastos (nombre, tipo, descripción, contacto; renombrar cambia sus movimientos) y, al abrir una, lo que le has sacado o lo gastado, mes a mes y sus movimientos |
 | `src/components/Cuentas.tsx` | Cuentas (Santander, BBVA…): tarjetas con su saldo y, al abrir una, sus movimientos propios (editables) y los de las deudas que pasan por ella (con «Ver deuda») |
 | `src/components/AjustesForm.tsx` | Hoja Ajustes (solo el correo de las copias) |
 | `src/components/{Selector,ModalFormulario,ModalCorreo,ElegirDrive,PaginaDrive}.tsx`, `ui.ts` | Del original |
@@ -141,6 +141,19 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
   cuenta doble (lo apuntado antes, cuando «Me lo ha pagado» creaba la entrada).
   Estadísticas tiene la sección «Lo que te pagan otros» (por persona: resumen y tabla mes a mes, el mes elegido
   resaltado; el nombre lleva a Personas; sale aunque no haya deudas). No está en los datos de la IA.
+  - **Etiquetas** (2026-12-08, lo pidió el usuario: «en vez de persona cámbiale el nombre» para poder poner también la casa
+    y saber cuánto gasta de comunidad, luz y agua, «todo en lo mismo»). La pestaña Personas pasó a ser **Etiquetas**; en el
+    código sigue siendo `persona`/`FichaPersona`/`Personas.tsx`. `FichaPersona.tipo` (`TipoFicha`): `persona` (lo de
+    siempre: «Me lo ha pagado», «Ya te ha pagado», contacto) o `categoria` (solo lo gastado: total, media al mes de los
+    meses con movimientos, mes a mes; columna de entradas solo si hay alguna, p. ej. una devolución). Sin ficha = persona
+    (`tipoFicha`, `conTodas`). En el movimiento, un solo campo «Etiqueta» (desplegable: personas y luego categorías;
+    «+ Nueva etiqueta…» pregunta «Es» persona/categoría y al aceptar le crea la ficha); «Ya te ha pagado» y «Me lo ha
+    pagado» solo con una persona (con una categoría se quita `cobrado` al guardar). La pastilla de una categoría es solo
+    su nombre. Estadísticas: «Lo que te pagan otros» solo personas y «Gastos por categoría» aparte. Hoja **Etiquetas**
+    (ETIQUETA, TIPO «PERSONA»/«CATEGORÍA» — a mano, «cat…»/«gast…» = categoría —, DESCRIPCIÓN, CONTACTO); la hoja
+    Personas de antes (A1 = PERSONA, sin TIPO) se lee como personas y al guardar se renombra a Etiquetas y se reescribe.
+    Columna I de las cuentas: ETIQUETA (antes PERSONA; se reescribe al guardar). Lo de abajo sobre la pestaña Personas
+    vale para Etiquetas.
   - **Pestaña Personas** (lo pidió el usuario: «un apartado aparte», con las personas registradas, renombrarlas y una
     descripción). Entre Cuentas y Ajustes (en móvil, 7 pestañas abajo); Estadísticas conserva un resumen (el usuario lo pidió
     también allí). Fichas `Datos.personas` (`FichaPersona`: nombre, notas = descripción, contacto) en la **hoja Personas**
@@ -238,6 +251,9 @@ Chrome headless a 1280 y 390 px (traspasar, ver en origen y destino, «Ver trasp
 Traspasos pendientes (2026-12-08): test (saldo/pendiente/previsto de las dos, hoja, ida y vuelta, copia escrita a mano)
 y recorrido a 1280 y 390 px (traspaso pendiente en un cargo, verlo en destino, pasar el cargo al saldo). «Desde la
 cuenta»: recorrido a 1280 y 390 px (añadir desde otra, editarlo desde la de destino, pendiente) sin errores.
+Etiquetas (2026-12-08): test (hoja Etiquetas con persona y categoría, paso desde la hoja Personas, TIPO a mano) y
+recorrido a 1280 y 390 px (persona y categoría desde la pestaña, gastos con Casa sin «Ya te ha pagado», nueva etiqueta
+como categoría desde el gasto, lista separada, página de Casa, Estadísticas) sin errores ni scroll horizontal.
 Personas (2026-12-08): test (hoja Personas, fichas de nombres sin ficha, ida y vuelta, renombrar dentro de sumas,
 filas de antes borradas) y recorrido a 1280 y 390 px (gasto con «Lo paga», «Me lo ha pagado», pastilla → su página,
 renombrar con descripción y contacto, nombre repetido, persona sin movimientos) sin errores ni scroll horizontal.

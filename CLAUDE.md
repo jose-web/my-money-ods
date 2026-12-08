@@ -181,6 +181,10 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
 - Al apuntar o editar, los movimientos de una deuda se ordenan por fecha (`porFecha`), y así quedan en su hoja.
 - La deuda abierta de cada lado la guarda `App` (`abierta`), para que el Resumen pueda abrir una; pulsar otra vez
   la pestaña activa vuelve a la lista.
+- **Pestañas a la izquierda en ordenador y tablet** (lo pidió el usuario, 2026-12-08): por encima de 600 px van en una
+  columna fija (`LATERAL`, verde como la barra, con la marca arriba; en tablet, más estrecha) y la barra de arriba solo
+  lleva el nombre del archivo, «Guardar» y «⋯». En móvil siguen abajo. `pestanas(lateral)` pinta las dos (la que no toca
+  va oculta con CSS).
 - Nombres propios para no chocar con Celestina en el mismo origen: IndexedDB `mi-dinero-ods`, cachés
   `mi-dinero-ods-*`, token `mi-dinero-ods-drive-token`, carpeta de Drive «Mi dinero».
 - Color `primary` = `rgb(196 230 208)` (verde); texto encima en `ink`. Icono «€» (PNG generados con System.Drawing).

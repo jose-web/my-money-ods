@@ -33,8 +33,11 @@ const TABS: [Exclude<Tab, 'drive'>, string][] = [
   ['personas', 'M3.5 4h8l9 9-7.5 7.5-9-9zM8 8.5h.01'],
   ['ajustes', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4'],
 ];
-// Pestañas: píldoras en la barra superior; en tablet, en una fila propia; en móvil, barra fija abajo
-const NAV = 'flex gap-0.5 rounded-full bg-ink/8 p-0.75 tablet:order-3 tablet:col-span-full tablet:max-w-full tablet:justify-self-start tablet:overflow-x-auto '
+// Pestañas: en ordenador y en tablet, en una columna a la izquierda (LATERAL*; en tablet, más estrecha); en móvil,
+// barra fija abajo (NAV*: si no, no se ve)
+const LATERAL = 'sticky top-0 flex h-dvh w-56 shrink-0 flex-col gap-5 overflow-y-auto border-r border-ink/8 bg-primary px-3 pt-[calc(10px+env(safe-area-inset-top))] pb-4 tablet:w-48 movil:hidden';
+const LATERAL_TAB = 'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-3 py-2.5 text-left text-[14px] font-semibold [-webkit-tap-highlight-color:transparent]';
+const NAV = 'hidden gap-0.5 rounded-full bg-ink/8 p-0.75 '
   + 'movil:fixed movil:inset-x-0 movil:bottom-0 movil:grid movil:max-w-none movil:grid-cols-7 movil:justify-self-stretch movil:gap-0 movil:overflow-visible '
   + 'movil:rounded-none movil:border-t movil:border-ink/8 movil:bg-paper/85 movil:px-1 movil:pt-1.5 movil:pb-[max(6px,env(safe-area-inset-bottom))] '
   + 'movil:shadow-[0_-10px_30px_-18px_rgba(0,0,0,.35)] movil:backdrop-blur-xl movil:backdrop-saturate-150';
@@ -530,35 +533,49 @@ export default function App() {
   const diasCopia = datos.ajustes.copia ? diasDesde(datos.ajustes.copia) : null;
   const avisoCopia = !sinAvisoCopia && !sesion.drive && (diasCopia === null || diasCopia >= DIAS_AVISO_COPIA);
   const emailCopia = datos.ajustes.copiaEmail.trim();
+  const marca = () => (
+    <>
+      <span class="grid size-8 shrink-0 place-items-center rounded-[10px] bg-ink text-base text-primary">€</span>
+      <span class="truncate">{t.nombre}</span>
+    </>
+  );
+  /** Las pestañas: en la columna de la izquierda (`lateral`, ordenador) o en la barra (tablet y móvil). */
+  const pestanas = (lateral: boolean) => TABS.map(([id, icono]) => {
+    const activa = tab === id;
+    const [label, corto] = t.tabs[id];
+    const svg = <svg class="size-5.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={activa ? 2 : 1.7} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icono} /></svg>;
+    return (
+      <button key={id} role="tab" aria-selected={activa} onClick={() => {
+        if (activa && (id === 'debo' || id === 'meDeben')) setAbierta(a => ({ ...a, [id]: null }));
+        if (activa && id === 'cuentas') setCuentaAbierta(null);
+        if (activa && id === 'personas') setPersonaAbierta(null);
+        setTab(id);
+      }}
+        class={lateral
+          ? `${LATERAL_TAB} ${activa ? 'bg-white text-ink' : 'bg-transparent text-ink-2 hover:bg-white/45 hover:text-ink'}`
+          : `${NAV_TAB} ${activa ? 'bg-white text-ink movil:font-semibold' : 'bg-transparent text-ink-2 hover:text-ink movil:text-muted'}`}>
+        {lateral ? <>{svg}<span class="truncate">{label}</span></> : <>
+          <span class={`${NAV_ICONO} ${activa ? 'movil:bg-primary movil:text-ink' : ''}`}>{svg}</span>
+          <span class="movil:hidden">{label}</span><span class="hidden movil:inline">{corto}</span>
+        </>}
+      </button>
+    );
+  });
   return (
-    <div>
-      <header class="sticky top-0 z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-4 bg-primary px-5 pt-[calc(10px+env(safe-area-inset-top))] pb-2.5 text-ink tablet:grid-cols-[1fr_auto] movil:gap-2 movil:px-3">
-        <span class="flex min-w-0 items-center gap-2 text-lg font-bold tracking-[-.01em]">
-          <span class="grid size-8 shrink-0 place-items-center rounded-[10px] bg-ink text-base text-primary">€</span>
-          <span class="truncate">{t.nombre}</span>
-        </span>
-        {/* tablet: fila propia bajo la barra; móvil: barra fija abajo, translúcida como las de iOS, con la
+    <div class="flex min-h-dvh">
+      {/* ordenador y tablet: la marca y las pestañas en una columna a la izquierda, que se queda quieta al bajar */}
+      <aside class={LATERAL}>
+        <span class="flex min-h-10 min-w-0 items-center gap-2 px-1 text-lg font-bold tracking-[-.01em]">{marca()}</span>
+        <nav class="flex flex-col gap-1" role="tablist" aria-orientation="vertical">{pestanas(true)}</nav>
+      </aside>
+      <div class="min-w-0 flex-1">
+      <header class="sticky top-0 z-10 grid grid-cols-[1fr_auto] items-center gap-4 bg-primary px-5 pt-[calc(10px+env(safe-area-inset-top))] pb-2.5 text-ink movil:gap-2 movil:px-3">
+        <span class="hidden min-w-0 items-center gap-2 text-lg font-bold tracking-[-.01em] movil:flex">{marca()}</span>
+        {/* ordenador y tablet: el archivo abierto (la marca va en la columna) */}
+        <span class="min-w-0 truncate text-[13px] font-medium text-ink-2 movil:hidden" title={sesion.nombre}>{sesion.nombre}</span>
+        {/* móvil: barra fija abajo, translúcida como las de iOS, con la
             pestaña activa en una pastilla y por encima de la barrita de inicio del iPhone (zona segura) */}
-        <nav class={NAV} role="tablist">
-          {TABS.map(([id, icono]) => {
-            const activa = tab === id;
-            const [label, corto] = t.tabs[id];
-            return (
-              <button key={id} role="tab" aria-selected={activa} onClick={() => {
-                if (activa && (id === 'debo' || id === 'meDeben')) setAbierta(a => ({ ...a, [id]: null }));
-                if (activa && id === 'cuentas') setCuentaAbierta(null);
-                if (activa && id === 'personas') setPersonaAbierta(null);
-                setTab(id);
-              }}
-                class={`${NAV_TAB} ${activa ? 'bg-white text-ink movil:font-semibold' : 'bg-transparent text-ink-2 hover:text-ink movil:text-muted'}`}>
-                <span class={`${NAV_ICONO} ${activa ? 'movil:bg-primary movil:text-ink' : ''}`}>
-                  <svg class="size-5.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={activa ? 2 : 1.7} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icono} /></svg>
-                </span>
-                <span class="movil:hidden">{label}</span><span class="hidden movil:inline">{corto}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <nav class={NAV} role="tablist">{pestanas(false)}</nav>
         <div class="flex justify-end gap-2">
           <button class={btn('white')} disabled={busy || !dirty || auto === 'guardando'} onClick={() => guardarArchivo(false)}>
             {busy || auto === 'guardando' ? t.barra.guardando : dirty ? t.barra.guardar : sesion.drive ? t.barra.guardadoDrive : t.barra.guardado}
@@ -658,6 +675,8 @@ export default function App() {
       )}
 
       <Chat datos={datos} />
+
+      </div>
 
       {toast && (
         <div class="fixed bottom-5.5 left-1/2 z-60 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-primary px-4.5 py-2.75 text-ink shadow-[0_10px_30px_-10px_rgba(0,0,0,.5)] movil:bottom-[calc(80px+env(safe-area-inset-bottom))] movil:rounded-2xl movil:text-center" role="status">{toast}</div>

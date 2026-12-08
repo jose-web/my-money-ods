@@ -262,6 +262,34 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
   assert.deepEqual(lm.datos.cuentas[0].movimientos.map(m => [m.concepto, m.tipo, m.traspaso ? 1 : 0]), [['Nómina', 'entrada', 0], ['Para el alquiler', 'salida', 1], ['Devolución', 'salida', 1]]);
 }
 
+// un traspaso pendiente: llega pendiente a la otra cuenta (cuenta en lo previsto de las dos, no en el saldo)
+{
+  const { registro: r, datos: dd } = await abrir(readFileSync('public/plantilla.ods'));
+  const a: Cuenta = { id: nuevoId(), nombre: 'Santander', notas: '', movimientos: [{ fecha: '2026-01-01', concepto: 'Nómina', tipo: 'entrada', importe: 1000, notas: '', pendiente: false }] };
+  const b: Cuenta = { id: nuevoId(), nombre: 'BBVA', notas: '', movimientos: [] };
+  a.movimientos.push({ fecha: '2026-01-30', concepto: 'Ahorro', tipo: 'salida', importe: 200, notas: '', pendiente: true, grupo: 'Fin de mes', traspaso: b.id });
+  dd.cuentas.push(a, b);
+  const cifrasDe = (d: typeof dd) => d.cuentas.map(c => {
+    const ms = movimientosCuenta(c, d.deudas, d.cuentas);
+    return [saldo(ms), pendienteCuenta(ms), previsto(ms)];
+  });
+  assert.deepEqual(cifrasDe(dd), [[1000, -200, 800], [0, 200, 200]]);
+  const dt = await OdsDocument.open(await guardar(r, dd));
+  assert.deepEqual(dt.sheet('Cuenta · Santander').readRows(7, 1, 8, 1)[0].slice(2), ['SALIDA PENDIENTE', 200, null, null, 'Fin de mes', 'BBVA']);
+  assert.deepEqual(dt.sheet('Cuenta · BBVA').readRows(6, 1, 8, 1)[0].slice(2), ['ENTRADA PENDIENTE', 200, null, null, null, 'Santander']);
+  assert.deepEqual([dt.sheet('Cuenta · BBVA').read(3, 2), dt.sheet('Cuenta · BBVA').read(4, 2)], [0, 200]);
+  // ida y vuelta sin duplicar, y la copia escrita a mano sin su salida se pone en la de origen, pendiente
+  const lt = await abrir(await dt.toBytes());
+  assert.deepEqual(cifrasDe(lt.datos), [[1000, -200, 800], [0, 200, 200]]);
+  assert.equal(lt.datos.cuentas[1].movimientos.length, 0);
+  assert.equal(lt.datos.cuentas[0].movimientos[1].traspaso, lt.datos.cuentas[1].id);
+  const dt2 = await OdsDocument.open(await guardar(lt.registro, lt.datos));
+  dt2.sheet('Cuenta · BBVA').writeRows(7, 1, [['2026-02-01', 'Más ahorro', 'ENTRADA PENDIENTE', 50, null, null, null, 'Santander']]);
+  const lm = await abrir(await dt2.toBytes());
+  assert.deepEqual(cifrasDe(lm.datos), [[1000, -250, 750], [0, 250, 250]]);
+  assert.deepEqual(lm.datos.cuentas[0].movimientos.map(m => [m.concepto, m.pendiente, m.traspaso ? 1 : 0]), [['Nómina', false, 0], ['Ahorro', true, 1], ['Más ahorro', true, 1]]);
+}
+
 // estimación de cuándo queda saldada: al ritmo medio de los pagos desde el primero hasta hoy
 assert.equal(sumarMeses('2026-11', 3), '2027-02');
 const hipoteca = deuda('debo', 'Banco', 'Casa', [mov('2026-01-01', 'prestamo', 12000), mov('2026-02-01', 'pago', 500), mov('2026-03-01', 'pago', 500)]);

@@ -28,7 +28,8 @@
 // se saltan: mandan los movimientos de la deuda, que dicen su cuenta en la columna CUENTA.
 // Un traspaso entre cuentas es una SALIDA de la de origen con TRASPASO = la cuenta a la que va; en la de destino va
 // copiado como ENTRADA con TRASPASO = la cuenta de la que viene, y al leer se salta (salvo que en la de origen no esté,
-// porque se escribió a mano: entonces se pone allí).
+// porque se escribió a mano: entonces se pone allí). Un traspaso pendiente (SALIDA PENDIENTE con TRASPASO) va copiado
+// como ENTRADA PENDIENTE: cuenta en el PREVISTO de las dos y no en su SALDO.
 //
 // Una hoja es de deuda si tiene QUIÉN en A1 y LADO en A3: la web la reconoce por lo que tiene dentro, no por el
 // nombre de la pestaña, que se pone solo («Debo · Banco · Hipoteca de la casa») y se puede cambiar en Hojas de
@@ -73,7 +74,7 @@ export interface MovCuenta {
    * pendientes del mismo cargo se pasan juntos al saldo, y la suma lo conserva (para poder devolverlos a pendientes).
    */
   grupo?: string;
-  /** id de la cuenta a la que va el dinero (un traspaso); solo en salidas que no están pendientes */
+  /** id de la cuenta a la que va el dinero (un traspaso); solo en salidas que no son sumas (pueden estar pendientes) */
   traspaso?: string;
 }
 
@@ -280,7 +281,7 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
         // una entrada con TRASPASO es la copia de una salida de otra cuenta: se mira al final
         if (str(r[7]) && !esDetalle(r[2])) {
           const m = movCuentaDe(r);
-          if (m.tipo === 'entrada' && !m.pendiente) { copias.push({ a: c, desde: str(r[7]), m }); continue; }
+          if (m.tipo === 'entrada') { copias.push({ a: c, desde: str(r[7]), m }); continue; }
         }
         // un DETALLE va con el movimiento de encima; si no hay (escrito a mano), es un movimiento más
         const ultimo = c.movimientos[c.movimientos.length - 1];
@@ -316,11 +317,11 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
     return c;
   };
   for (const m of deudas.flatMap(x => x.movimientos)) if (m.cuenta) m.cuenta = cuentaLlamada(m.cuenta).id;
-  // lo mismo con los traspasos; una entrada o un pendiente no pueden serlo (escrito a mano): se quedan sin traspaso
+  // lo mismo con los traspasos; una entrada o una suma no pueden serlo (escrito a mano): se quedan sin traspaso
   for (const c of [...cuentas]) {
     for (const m of c.movimientos) {
       if (!m.traspaso) continue;
-      const a = m.tipo === 'salida' && !m.pendiente ? cuentaLlamada(m.traspaso) : null;
+      const a = m.tipo === 'salida' && !m.detalle?.length ? cuentaLlamada(m.traspaso) : null;
       if (a && a !== c) m.traspaso = a.id;
       else delete m.traspaso;
     }
@@ -330,9 +331,9 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
   for (const { a, desde, m } of copias) {
     const de = cuentaLlamada(desde);
     if (de === a) { a.movimientos.push(m); continue; }
-    const o = de.movimientos.find(x => !usadas.has(x) && x.traspaso === a.id && x.fecha === m.fecha && x.importe === m.importe);
+    const o = de.movimientos.find(x => !usadas.has(x) && x.traspaso === a.id && x.fecha === m.fecha && x.importe === m.importe && x.pendiente === m.pendiente);
     if (o) { usadas.add(o); continue; }
-    const salida: MovCuenta = { ...m, tipo: 'salida', traspaso: a.id };
+    const salida: MovCuenta = { ...m, tipo: 'salida', traspaso: a.id, grupo: '' };
     usadas.add(salida);
     de.movimientos = porFecha([...de.movimientos, salida]);
   }
@@ -438,7 +439,8 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
       return [[
         d(m.fecha), m.concepto || (o ? TIPO_HOJA[o.tipo] : null), tipoCuentaHoja(m), m.importe, m.notas || null,
         m.deuda ? [LADO_PESTANA[m.deuda.x.lado], m.deuda.x.quien, m.deuda.x.motivo].filter(Boolean).join(' · ') : null,
-        (m.pendiente || m.detalle?.length) && m.grupo ? m.grupo : null,
+        // (la copia de un traspaso no: el cargo es cosa de la cuenta de origen)
+        (m.pendiente || m.detalle?.length) && m.grupo && !m.desde ? m.grupo : null,
         // un traspaso: la cuenta a la que va (en la de origen) o de la que viene (la copia, en la de destino)
         (m.desde ? m.desde.c.nombre : m.traspaso && nombreCuenta.get(m.traspaso)) || null,
       ], ...(m.detalle ?? []).map(x => [d(x.fecha), x.concepto || null, `${DETALLE_HOJA} ${TIPO_CUENTA_HOJA[x.tipo]}`, x.importe, x.notas || null, null, null, null])];
@@ -581,8 +583,8 @@ export function movimientosCuenta(c: Cuenta, deudas: Deuda[], cuentas: Cuenta[] 
   const deDeudas = deudas.flatMap(x => x.movimientos.flatMap((m, i): MovEnCuenta[] => (m.cuenta === c.id
     ? [{ fecha: m.fecha, concepto: m.concepto, tipo: tipoEnCuenta(x.lado, m.tipo), importe: m.importe, notas: m.notas, pendiente: false, propio: null, deuda: { x, i }, desde: null }]
     : [])));
-  const traspasos = cuentas.flatMap(o => (o.id === c.id ? [] : o.movimientos.flatMap((m, i): MovEnCuenta[] => (m.traspaso === c.id && !m.pendiente
-    ? [{ fecha: m.fecha, concepto: m.concepto, tipo: 'entrada', importe: m.importe, notas: m.notas, pendiente: false, propio: null, deuda: null, desde: { c: o, i } }]
+  const traspasos = cuentas.flatMap(o => (o.id === c.id ? [] : o.movimientos.flatMap((m, i): MovEnCuenta[] => (m.traspaso === c.id
+    ? [{ fecha: m.fecha, concepto: m.concepto, tipo: 'entrada', importe: m.importe, notas: m.notas, pendiente: m.pendiente, propio: null, deuda: null, desde: { c: o, i } }]
     : []))));
   return porFecha([...propios, ...deDeudas, ...traspasos]);
 }

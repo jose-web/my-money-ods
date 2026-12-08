@@ -98,7 +98,15 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
     debajo con TIPO «DETALLE SALIDA/ENTRADA» (ninguna fórmula lo cuenta; comprobado con LibreOffice); al leer, cada
     DETALLE va con el movimiento de encima (si no hay, es un movimiento normal).
   - **Traspasos entre cuentas** (lo pidió el usuario): `MovCuenta.traspaso` = id de la cuenta de destino, solo en
-    salidas que no están pendientes ni son sumas. Vive en la cuenta de origen (se edita allí; botón «Traspasar», o el
+    salidas que no son sumas. **También pendientes** (lo pidió el usuario): llegan pendientes a la de destino (cuentan
+    en el previsto de las dos), allí van en su sección aparte («Traspasos desde X», solo «Ver traspaso») y se pasan al
+    saldo desde la de origen; en la hoja, SALIDA PENDIENTE con TRASPASO y la copia ENTRADA PENDIENTE (sin CARGO). Al
+    «Pasar el cargo al saldo», los traspasos pasan cada uno por su lado (si se juntaran, la otra cuenta los perdería) y
+    el resto se junta si son más de uno.
+  - **También desde la de destino** (lo pidió el usuario): «Añadir dinero» (o editar una entrada) tiene «Desde la
+    cuenta»; al aceptar se guarda como salida de esa cuenta hacia esta (sin cargo; si es pendiente, el campo Cargo no
+    sale). Los traspasos que llegan tienen «Editar» (`abrirLlegada`: cambia la salida de la de origen, que conserva su
+    cargo) además de «Ver traspaso»; quitar la cuenta de origen lo deja como entrada propia de esta. Vive en la cuenta de origen (se edita allí; botón «Traspasar», o el
     campo «A la cuenta» al editar una salida); `movimientosCuenta(c, deudas, cuentas)` le pone a la de destino una
     entrada con `desde` (pastilla «← Origen», «Ver traspaso»). En la hoja, columna H (TRASPASO): en la salida, el
     destino; en la de destino va copiada como ENTRADA con el origen, para que el SALDO cuadre, y al leer se salta. Si
@@ -184,6 +192,9 @@ cuenta) sin errores de consola ni scroll horizontal. Pendientes: test (saldo, pr
 recorrido (apuntar dos, ver saldo y previsto, resumen, pasar todo al saldo con fecha) a 1280 y 390 px.
 Traspasos (2026-12-07): test (saldos, hoja con la copia, ida y vuelta sin duplicar, escrito a mano) y recorrido en
 Chrome headless a 1280 y 390 px (traspasar, ver en origen y destino, «Ver traspaso») sin errores ni scroll horizontal.
+Traspasos pendientes (2026-12-08): test (saldo/pendiente/previsto de las dos, hoja, ida y vuelta, copia escrita a mano)
+y recorrido a 1280 y 390 px (traspaso pendiente en un cargo, verlo en destino, pasar el cargo al saldo). «Desde la
+cuenta»: recorrido a 1280 y 390 px (añadir desde otra, editarlo desde la de destino, pendiente) sin errores.
 Compartir (2026-12-07): test del texto (orden, quedaba, notas, sin estimación, inglés) y recorrido a 1280 y 390 px (abrir,
 quitar notas, copiar al portapapeles). **Sin probar el menú de compartir de un móvil real.** Con `bun run dev`, la
 barra de Astro tapa las pestañas de abajo en móvil (en Playwright, `dispatchEvent('click')`).

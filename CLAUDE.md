@@ -161,6 +161,10 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
   (`12,50 €`), TIPO que empiece por «pag» = pago, lo demás préstamo.
 - **Acceso a Drive igual que Celestina** (elegido por el usuario frente al Google Picker): permiso `drive.file`, la
   web solo ve lo que sube. Su hoja antigua se pasa copiando los datos a una hoja creada/subida desde la web.
+- **«Ha cambiado en Google Drive»** (el usuario lo veía después de cada guardado): Google vuelve a tocar la Hoja
+  después de convertir lo subido, y su `modifiedTime` cambia sin que nadie la edite. Por eso, si la fecha no cuadra,
+  se baja y se comparan los datos (`abrir`, en JSON) con lo último que se bajó o se subió (`Sesion.enDrive`); solo
+  si son distintos se avisa. **Sin probar con Google de verdad.**
 - Al apuntar o editar, los movimientos de una deuda se ordenan por fecha (`porFecha`), y así quedan en su hoja.
 - La deuda abierta de cada lado la guarda `App` (`abierta`), para que el Resumen pueda abrir una; pulsar otra vez
   la pestaña activa vuelve a la lista.

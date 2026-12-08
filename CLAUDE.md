@@ -94,7 +94,11 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
     cargo al saldo». Al apuntar, el campo Cargo propone los de la cuenta.
   - **«Pasar el cargo al saldo» junta** (lo pidió el usuario): un solo movimiento con la suma neta (`juntar`; concepto
     editable, por defecto el nombre del cargo) que guarda su `grupo`, y `MovCuenta.detalle` con lo que lo forma, que se
-    despliega en la lista; «Volver a pendientes» lo deshace y los devuelve a su cargo. Pasar uno solo no junta. En la hoja, el detalle va en las filas de justo
+    despliega en la lista; «Volver a pendientes» lo deshace y los devuelve a su cargo. Pasar uno solo no junta.
+  - **Casillas por pendiente** (lo pidió el usuario: a fin de mes no siempre se carga todo): en un cargo con más de
+    uno, cada pendiente lleva su casilla (todas marcadas al principio), con «n de m seleccionados · importe · el saldo
+    quedará en…» y «Marcar/Desmarcar todos». El botón pasa solo lo marcado («Pasar lo seleccionado al saldo (n)»);
+    lo demás sigue pendiente. Lo desmarcado se guarda por objeto (`desmarcados`), solo en la sesión, no en el archivo. En la hoja, el detalle va en las filas de justo
     debajo con TIPO «DETALLE SALIDA/ENTRADA» (ninguna fórmula lo cuenta; comprobado con LibreOffice); al leer, cada
     DETALLE va con el movimiento de encima (si no hay, es un movimiento normal).
   - **Traspasos entre cuentas** (lo pidió el usuario): `MovCuenta.traspaso` = id de la cuenta de destino, solo en

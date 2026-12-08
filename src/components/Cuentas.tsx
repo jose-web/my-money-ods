@@ -10,7 +10,7 @@
 // (en su sección, aparte por cuenta) y se pasa al saldo desde la de origen.
 // Cada cuenta es una hoja del archivo (ver src/lib/registro.ts).
 import { useState } from 'preact/hooks';
-import { claveCuenta, hoy, juntar, movimientosCuenta, nuevoId, pendienteCuenta, porFecha, previsto, round2, saldo, type Cuenta, type Datos, type Lado, type MovCuenta, type TipoCuenta } from '../lib/registro.ts';
+import { claveCuenta, hoy, juntar, movimientosCuenta, nuevoId, pendienteCuenta, porFecha, previsto, round2, saldo, type Cuenta, type Datos, type Lado, type MovCuenta, type MovEnCuenta, type TipoCuenta } from '../lib/registro.ts';
 import { eur, fecha, numeroEditable, parseNum } from '../lib/format.ts';
 import { t } from '../lib/i18n.ts';
 import { ModalFormulario } from './ModalFormulario.tsx';
@@ -72,6 +72,9 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
   const [cuenta, setCuenta] = useState<EdicionCuenta | null>(null);
   const [mov, setMov] = useState<EdicionMov | null>(null);
   const [pasar, setPasar] = useState<Pasar | null>(null);
+  // los pendientes desmarcados (los objetos de la cuenta: no cambian al reordenar), que no se pasan con su cargo; los
+  // demás están marcados
+  const [desmarcados, setDesmarcados] = useState<Set<MovCuenta>>(new Set());
   // las sumas desplegadas (su posición en la cuenta abierta)
   const [desplegadas, setDesplegadas] = useState<number[]>([]);
   const desplegar = (i: number) => setDesplegadas(d => (d.includes(i) ? d.filter(x => x !== i) : [...d, i]));
@@ -214,6 +217,7 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
     });
     setPasar(null);
     setDesplegadas([]);
+    setDesmarcados(new Set());
   }
 
   /** Deshace una suma: lo que la formaba vuelve a pendientes. */
@@ -406,27 +410,55 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
           <div class="mb-7 rounded-xl border border-dashed border-line-2 px-4 pt-3.5 pb-1.5">
             <h3 class={etiqueta}>{t.cuentas.pendientes} · <span class="tabular-nums">{conSigno(actual.pendiente)}</span></h3>
             <p class={`${muted} mb-1 text-xs`}>{t.cuentas.pendientesNota}</p>
-            {cargos.map(({ clave, nombre, grupo, llegan, movs: ms }) => (
+            {cargos.map(({ clave, nombre, grupo, llegan, movs: ms }) => {
+              // con más de uno, cada pendiente lleva su casilla: se pasa al saldo solo lo marcado (lo que ya se cargó)
+              const conCasillas = !llegan && ms.length > 1;
+              const marcado = (m: MovEnCuenta) => !desmarcados.has(c.movimientos[m.propio!]);
+              const elegidos = ms.filter(marcado);
+              const importeElegidos = pendienteCuenta(elegidos);
+              const todos = elegidos.length === ms.length;
+              const marcar = (lista: MovEnCuenta[], si: boolean) => setDesmarcados(prev => {
+                const s = new Set(prev);
+                for (const m of lista) s[si ? 'delete' : 'add'](c.movimientos[m.propio!]);
+                return s;
+              });
+              return (
               <div key={clave} class="mt-3">
                 <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1.5">
                   <p class="min-w-0 font-semibold"><span class="break-words">{nombre}</span> · <span class="tabular-nums">{conSigno(pendienteCuenta(ms))}</span></p>
                   {llegan ? <span class={`${muted} text-xs`}>{t.cuentas.traspasosDeNota}</span> : <span class="flex flex-wrap gap-2">
                     <button class={btn('ghost', 'small')} onClick={() => abrirMov(-1, 'salida', true, grupo)}>{t.cuentas.apuntarAqui}</button>
-                    {ms.length > 1 && (
-                      <button class={btn('primary', 'small')} onClick={() => setPasar({ indices: ms.map(m => m.propio!), fecha: hoy(), junto: true, concepto: nombre, grupo })}>
-                        {t.cuentas.pasarCargo}
+                    {conCasillas && (
+                      <button class={btn('primary', 'small')} disabled={!elegidos.length}
+                        onClick={() => setPasar({ indices: elegidos.map(m => m.propio!), fecha: hoy(), junto: true, concepto: nombre, grupo })}>
+                        {todos ? t.cuentas.pasarCargo : t.cuentas.pasarSeleccionados(elegidos.length)}
                       </button>
                     )}
                   </span>}
                 </div>
+                {conCasillas && (
+                  <div class="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-field px-3 py-2 text-[13px]">
+                    <span class="min-w-0 flex-1">
+                      {t.cuentas.seleccionados(elegidos.length, ms.length)} · <b class="tabular-nums">{conSigno(importeElegidos)}</b>
+                      {elegidos.length > 0 && <span class="text-ink-2"> · {t.cuentas.saldoQuedara(eur(round2(actual.saldo + importeElegidos)))}</span>}
+                    </span>
+                    <button class="cursor-pointer text-xs font-semibold text-muted underline hover:text-ink" onClick={() => marcar(ms, !todos)}>
+                      {todos ? t.cuentas.desmarcarTodos : t.cuentas.marcarTodos}
+                    </button>
+                  </div>
+                )}
                 <ul>
                   {ms.map(m => {
                     const destino = m.traspaso ? datos.cuentas.find(y => y.id === m.traspaso) : undefined;
                     const titulo = m.concepto || (m.desde || destino ? t.cuentas.traspaso : t.cuentas.tipo[m.tipo]);
                     return (
                       <li key={m.desde ? `t:${m.desde.c.id}:${m.desde.i}` : `p:${m.propio}`} class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line py-2.5">
+                        {conCasillas && (
+                          <input type="checkbox" class="size-4 shrink-0 cursor-pointer accent-ink" checked={marcado(m)} aria-label={t.cuentas.seleccionar(m.concepto || t.cuentas.tipo[m.tipo])}
+                            onChange={e => marcar([m], e.currentTarget.checked)} />
+                        )}
                         {/* con poco ancho, el importe y los botones bajan a otra línea en vez de aplastar el concepto */}
-                        <div class="min-w-0 flex-1 basis-44">
+                        <div class="min-w-0 flex-1 basis-40">
                           <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                             <span class="max-w-full truncate font-semibold">{titulo}</span>
                             {destino && <span class={`${pastilla} max-w-full truncate bg-field text-ink-2`}>{t.cuentas.aCuenta(destino.nombre)}</span>}
@@ -454,7 +486,8 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
                   })}
                 </ul>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

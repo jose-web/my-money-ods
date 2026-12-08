@@ -16,7 +16,7 @@
 //                     2   NOTAS      Compartida con Luis
 //                     3   SALDO      =fórmula (entradas − salidas)
 //                     4   PREVISTO   =fórmula (el saldo contando también lo pendiente)
-//                     5   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  DEUDA  CARGO  TRASPASO   ← TIPO: ENTRADA | SALIDA
+//                     5   FECHA  CONCEPTO  TIPO  IMPORTE  NOTAS  DEUDA  CARGO  TRASPASO  PERSONA  COBRADO  ← TIPO: ENTRADA | SALIDA
 //                     6…  un movimiento por fila                                         o ENTRADA/SALIDA PENDIENTE
 // Pendiente es lo que todavía no ha tocado el saldo (lo comprado con la tarjeta de crédito, que se carga a fin de mes):
 // va en la hoja con su TIPO acabado en «PENDIENTE», así la fórmula del SALDO no lo cuenta y la de PREVISTO sí.
@@ -30,6 +30,9 @@
 // copiado como ENTRADA con TRASPASO = la cuenta de la que viene, y al leer se salta (salvo que en la de origen no esté,
 // porque se escribió a mano: entonces se pone allí). Un traspaso pendiente (SALIDA PENDIENTE con TRASPASO) va copiado
 // como ENTRADA PENDIENTE: cuenta en el PREVISTO de las dos y no en su SALDO.
+//
+// Hoja Personas: PERSONA  DESCRIPCIÓN  CONTACTO en la fila 1 y una persona por fila (las que te pagan cosas; los
+// movimientos de las cuentas las nombran en su columna PERSONA). Se crea con la primera.
 //
 // Una hoja es de deuda si tiene QUIÉN en A1 y LADO en A3: la web la reconoce por lo que tiene dentro, no por el
 // nombre de la pestaña, que se pone solo («Debo · Banco · Hipoteca de la casa») y se puede cambiar en Hojas de
@@ -76,10 +79,22 @@ export interface MovCuenta {
   grupo?: string;
   /** id de la cuenta a la que va el dinero (un traspaso); solo en salidas que no son sumas (pueden estar pendientes) */
   traspaso?: string;
+  /**
+   * Otra persona que paga este dinero: en una salida, quien te lo va a pagar (pagaste algo por él); en una entrada,
+   * de parte de quién llega. Ver `porPersona` en src/lib/estadisticas.ts.
+   */
+  persona?: string;
+  /** en una salida con `persona`: lo que esa persona te ha pagado por ella (puede ser más); sin él, aún no ha pagado */
+  cobrado?: number;
+  /**
+   * con `cobrado`: id de la cuenta a la que te entró ese dinero (vacío = ninguna). Es el mismo movimiento: esa cuenta lo
+   * ve como una entrada (`movimientosCuenta`, `MovEnCuenta.cobro`) que cuenta en su saldo y se cambia desde el gasto.
+   */
+  cobradoEn?: string;
 }
 
 /** Uno de los movimientos que forman una suma (ver `MovCuenta.detalle`). */
-export type MovDetalle = Pick<MovCuenta, 'fecha' | 'concepto' | 'tipo' | 'importe' | 'notas'>;
+export type MovDetalle = Pick<MovCuenta, 'fecha' | 'concepto' | 'tipo' | 'importe' | 'notas' | 'persona' | 'cobrado' | 'cobradoEn'>;
 
 export interface Cuenta {
   /** como el de las deudas: `hoja:<nombre>` al abrir, `nuevoId()` si es nueva */
@@ -101,6 +116,18 @@ export interface Deuda {
   movimientos: Movimiento[];
 }
 
+/**
+ * La ficha de una persona que te paga cosas (ver `MovCuenta.persona`). Los movimientos la nombran por su nombre (sin
+ * mayúsculas ni tildes): al cambiarle el nombre, se cambia también en ellos.
+ */
+export interface FichaPersona {
+  nombre: string;
+  /** quién es: «Compañero de piso», «Mi hermano» */
+  notas: string;
+  /** teléfono, correo, Bizum… */
+  contacto: string;
+}
+
 export interface Ajustes {
   /** a quién se manda la copia de seguridad por correo */
   copiaEmail: string;
@@ -113,13 +140,17 @@ export interface Ajustes {
 export interface Datos {
   deudas: Deuda[];
   cuentas: Cuenta[];
+  /** las fichas de las personas: las de la hoja Personas y, sin ficha aún, las que salen en algún movimiento */
+  personas: FichaPersona[];
   ajustes: Ajustes;
 }
 
 export const HOJA_AJUSTES = 'Ajustes';
+export const HOJA_PERSONAS = 'Personas';
+const CABECERA_PERSONAS = ['PERSONA', 'DESCRIPCIÓN', 'CONTACTO'];
 const CABECERA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'CUENTA'];
 const FICHA = ['QUIÉN', 'MOTIVO', 'LADO', 'PENDIENTE'];
-const CABECERA_CUENTA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA', 'CARGO', 'TRASPASO'];
+const CABECERA_CUENTA = ['FECHA', 'CONCEPTO', 'TIPO', 'IMPORTE', 'NOTAS', 'DEUDA', 'CARGO', 'TRASPASO', 'PERSONA', 'COBRADO', 'COBRADO EN'];
 const FICHA_CUENTA = ['CUENTA', 'NOTAS', 'SALDO'];
 const TIPO_CUENTA_HOJA: Record<TipoCuenta, string> = { entrada: 'ENTRADA', salida: 'SALIDA' };
 const PENDIENTE_HOJA = 'PENDIENTE';
@@ -203,7 +234,15 @@ const esDetalle = (v: CellValue): boolean => /^det/.test(norm(str(v)));
 function detalleDe(r: CellValue[]): MovDetalle {
   const importe = num(r[3]);
   const tipo: TipoCuenta = importe >= 0 && /(entr|\bin)/.test(norm(str(r[2]))) ? 'entrada' : 'salida';
-  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo, importe: Math.abs(importe), notas: str(r[4]) };
+  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo, importe: Math.abs(importe), notas: str(r[4]), ...personaDe(r, tipo) };
+}
+// PERSONA (columna I) y, en una salida, COBRADO (J: lo que esa persona pagó por ella; vacío = aún no) y COBRADO EN (K:
+// la cuenta a la que entró, con su nombre: `abrir` lo cambia por el id)
+function personaDe(r: CellValue[], tipo: TipoCuenta): Pick<MovCuenta, 'persona' | 'cobrado' | 'cobradoEn'> {
+  const persona = str(r[8]);
+  if (!persona) return {};
+  if (tipo !== 'salida' || !str(r[9])) return { persona };
+  return { persona, cobrado: Math.abs(num(r[9])), ...(str(r[10]) ? { cobradoEn: str(r[10]) } : {}) };
 }
 // «ME DEBEN» (o «owed…» a mano); lo demás, «DEBO»
 const ladoDe = (v: CellValue): Lado => (/^(me|owed)/.test(norm(str(v))) ? 'meDeben' : 'debo');
@@ -236,7 +275,7 @@ function movCuentaDe(r: CellValue[]): MovCuenta {
   const importe = num(r[3]);
   const pendiente = pendienteDe(r[2]);
   const tipo = importe < 0 ? 'salida' : pendiente && !/^(ent|in)/.test(norm(str(r[2]))) ? 'salida' : tipoCuentaDe(r[2]);
-  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo, importe: Math.abs(importe), notas: str(r[4]), pendiente, grupo: str(r[6]) };
+  return { fecha: fechaDe(r[0]), concepto: str(r[1]), tipo, importe: Math.abs(importe), notas: str(r[4]), pendiente, grupo: str(r[6]), ...personaDe(r, tipo) };
 }
 
 let contador = 0;
@@ -263,6 +302,8 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
   const antiguas: string[] = [];
   // las entradas de traspaso leídas en la cuenta de destino (`desde`: el nombre de la de origen)
   const copias: { a: Cuenta; desde: string; m: MovCuenta }[] = [];
+  // las entradas que son lo que te pagó alguien por un gasto de otra cuenta (`de`: el nombre de esa cuenta)
+  const cobros: { a: Cuenta; de: string; m: MovCuenta }[] = [];
 
   for (const nombre of ods.sheetNames()) {
     const sh = ods.sheet(nombre);
@@ -278,6 +319,11 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
       // las filas con DEUDA son copia de los movimientos de una deuda: se leen de la deuda
       const c: Cuenta = { id: `hoja:${nombre}`, nombre: str(ficha[0][1]), notas: str(ficha[1][1]), movimientos: [] };
       for (const r of rows.filter(r => !str(r[5]))) {
+        // una entrada con COBRADO EN es lo cobrado por un gasto (de esa cuenta): se mira al final
+        if (str(r[10]) && !esDetalle(r[2])) {
+          const m = movCuentaDe(r);
+          if (m.tipo === 'entrada') { cobros.push({ a: c, de: str(r[10]), m: { ...m, persona: str(r[8]) || undefined } }); continue; }
+        }
         // una entrada con TRASPASO es la copia de una salida de otra cuenta: se mira al final
         if (str(r[7]) && !esDetalle(r[2])) {
           const m = movCuentaDe(r);
@@ -326,6 +372,19 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
       else delete m.traspaso;
     }
   }
+  // la cuenta de lo cobrado: el nombre se cambia por el id
+  for (const m of cuentas.flatMap(c => c.movimientos.flatMap((m): MovDetalle[] => [m, ...(m.detalle ?? [])]))) {
+    if (m.cobradoEn) m.cobradoEn = cuentaLlamada(m.cobradoEn).id;
+  }
+  // cada cobro copiado tiene que tener su gasto en la otra cuenta; si no (escrito a mano), es una entrada más
+  const usadosCobro = new Set<MovDetalle>();
+  for (const { a, de, m } of cobros) {
+    const o = cuentaLlamada(de);
+    const g = o.movimientos.flatMap((x): MovDetalle[] => [x, ...(x.detalle ?? [])])
+      .find(x => !usadosCobro.has(x) && x.cobradoEn === a.id && x.cobrado === m.importe);
+    if (g) usadosCobro.add(g);
+    else a.movimientos = porFecha([...a.movimientos, m]);
+  }
   // cada copia tiene que tener su salida en la cuenta de origen; si no la tiene (escrita a mano), se le pone allí
   const usadas = new Set<MovCuenta>();
   for (const { a, desde, m } of copias) {
@@ -345,7 +404,16 @@ export async function abrir(bytes: ArrayBuffer | Uint8Array): Promise<{ registro
     else if (key) ajustes[key] = str(valor);
   }
 
-  return { registro: { ods, hojas, antiguas }, datos: { deudas, cuentas, ajustes } };
+  // las personas: una por fila desde la 2 (A1 = PERSONA); las que solo salen en movimientos, también
+  const fichas: FichaPersona[] = [];
+  const sp = buscarHoja(ods, HOJA_PERSONAS);
+  if (sp && norm(str(sp.readRows(1, 1, 1, 1)[0][0])) === 'persona') {
+    for (const r of rowsOf(sp, 2, CABECERA_PERSONAS.length).rows) {
+      if (str(r[0])) fichas.push({ nombre: str(r[0]), notas: str(r[1]), contacto: str(r[2]) });
+    }
+  }
+
+  return { registro: { ods, hojas, antiguas }, datos: { deudas, cuentas, personas: conTodas(fichas, cuentas), ajustes } };
 }
 
 export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Array> {
@@ -365,6 +433,18 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
       sa.write(fila, 1, label);
     }
     sa.write(fila, 2, v || null);
+  }
+
+  // las personas, en su hoja (se crea con la primera)
+  const personas = conTodas(datos.personas, datos.cuentas);
+  let sp = buscarHoja(ods, HOJA_PERSONAS);
+  if (!sp && personas.length) sp = crearPersonas(ods);
+  // (una hoja Personas que no es la nuestra, con otra cosa en A1, no se toca)
+  if (sp && ['', 'persona'].includes(norm(str(sp.readRows(1, 1, 1, 1)[0][0])))) {
+    sp.writeRows(1, 1, [CABECERA_PERSONAS]);
+    const antes = rowsOf(sp, 2, CABECERA_PERSONAS.length).span;
+    const filas: CellValue[][] = personas.map(p => [p.nombre, p.notas || null, p.contacto || null]);
+    sp.writeRows(2, 1, rellenar(filas, antes, CABECERA_PERSONAS.length));
   }
 
   // las deudas y cuentas borradas se llevan su hoja; las del formato antiguo, también (ya van en hojas propias)
@@ -391,12 +471,6 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
       h = { ...h, hoja: nombre };
     }
     return h;
-  };
-  /** Las filas, con filas vacías hasta `hasta` para borrar lo que quedara de antes. */
-  const rellenar = (filas: CellValue[][], hasta: number, cols: number) => {
-    const vacia: CellValue[] = Array(cols).fill(null);
-    while (filas.length < hasta) filas.push(vacia);
-    return filas;
   };
   const nombreCuenta = new Map(datos.cuentas.map(c => [c.id, c.nombre]));
 
@@ -427,13 +501,18 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
     sh.setStyle(PREVISTO[0], 1, 'md-cab');
     sh.setStyle(...PREVISTO, 'md-eur');
     sh.setFormula(...PREVISTO, FORMULA_PREVISTO, previsto(movs));
-    // las hojas de antes no tienen las columnas CARGO y TRASPASO en la cabecera
-    for (const col of [7, 8]) {
+    // las hojas de antes no tienen las columnas CARGO, TRASPASO, PERSONA, COBRADO y COBRADO EN en la cabecera
+    for (const col of [7, 8, 9, 10, 11]) {
       sh.write(FILA_CABECERA_CUENTA, col, CABECERA_CUENTA[col - 1]);
       sh.setStyle(FILA_CABECERA_CUENTA, col, 'md-cab');
     }
     // los de una deuda llevan en DEUDA cuál es; si no tienen concepto, el tipo (PAGO, PRÉSTAMO); una suma, debajo, lo
     // que la forma; lo pendiente y las sumas, su cargo
+    // PERSONA, COBRADO y COBRADO EN; en lo cobrado que llega de un gasto de otra cuenta, COBRADO EN es esa cuenta
+    const celdasPersona = (m: MovDetalle & { cobro?: MovEnCuenta['cobro'] }): CellValue[] => (m.cobro
+      ? [m.persona || null, null, m.cobro.c.nombre]
+      : [m.persona || null, m.persona && m.cobrado !== undefined ? m.cobrado : null,
+        (m.persona && m.cobrado !== undefined && m.cobradoEn && nombreCuenta.get(m.cobradoEn)) || null]);
     const filas: CellValue[][] = movs.flatMap(m => {
       const o = m.deuda && m.deuda.x.movimientos[m.deuda.i];
       return [[
@@ -443,7 +522,8 @@ export async function guardar(registro: Registro, datos: Datos): Promise<Uint8Ar
         (m.pendiente || m.detalle?.length) && m.grupo && !m.desde ? m.grupo : null,
         // un traspaso: la cuenta a la que va (en la de origen) o de la que viene (la copia, en la de destino)
         (m.desde ? m.desde.c.nombre : m.traspaso && nombreCuenta.get(m.traspaso)) || null,
-      ], ...(m.detalle ?? []).map(x => [d(x.fecha), x.concepto || null, `${DETALLE_HOJA} ${TIPO_CUENTA_HOJA[x.tipo]}`, x.importe, x.notas || null, null, null, null])];
+        ...celdasPersona(m),
+      ], ...(m.detalle ?? []).map(x => [d(x.fecha), x.concepto || null, `${DETALLE_HOJA} ${TIPO_CUENTA_HOJA[x.tipo]}`, x.importe, x.notas || null, null, null, null, ...celdasPersona(x)])];
     });
     if (filas.length > CAP) throw new Error(t.errores.maxFilas(c.nombre, CAP));
     const ocupadas = filas.length;
@@ -491,13 +571,27 @@ function crearHojaCuenta(ods: OdsDocument, nombre: string): OdsSheet {
   const sh = ods.addSheet(nombre, [
     { columna: 'md-co-fecha', celda: 'md-fecha' }, { columna: 'md-co-ancha' }, { columna: 'md-co-media' },
     { columna: 'md-co-media', celda: 'md-eur' }, { columna: 'md-co-ancha' }, { columna: 'md-co-ancha' }, { columna: 'md-co-media' },
-    { columna: 'md-co-media' },
+    { columna: 'md-co-media' }, { columna: 'md-co-media' }, { columna: 'md-co-media', celda: 'md-eur' }, { columna: 'md-co-media' },
   ]);
   sh.writeRows(1, 1, FICHA_CUENTA.map(f => [f]));
   sh.writeRows(FILA_CABECERA_CUENTA, 1, [CABECERA_CUENTA]);
   FICHA_CUENTA.forEach((_, i) => sh.setStyle(i + 1, 1, 'md-cab'));
   CABECERA_CUENTA.forEach((_, i) => sh.setStyle(FILA_CABECERA_CUENTA, i + 1, 'md-cab'));
   sh.setStyle(SALDO[0], SALDO[1], 'md-eur-negrita');
+  return sh;
+}
+
+/** Las filas, con filas vacías hasta `hasta` para borrar lo que quedara de antes. */
+function rellenar(filas: CellValue[][], hasta: number, cols: number): CellValue[][] {
+  const vacia: CellValue[] = Array(cols).fill(null);
+  while (filas.length < hasta) filas.push(vacia);
+  return filas;
+}
+
+function crearPersonas(ods: OdsDocument): OdsSheet {
+  const sh = ods.addSheet(HOJA_PERSONAS, [{ columna: 'md-co-media' }, { columna: 'md-co-ancha' }, { columna: 'md-co-ancha' }]);
+  sh.writeRows(1, 1, [CABECERA_PERSONAS]);
+  CABECERA_PERSONAS.forEach((_, i) => sh.setStyle(1, i + 1, 'md-cab'));
   return sh;
 }
 
@@ -572,6 +666,8 @@ export interface MovEnCuenta extends MovCuenta {
   propio: number | null;
   deuda: { x: Deuda; i: number } | null;
   desde: { c: Cuenta; i: number } | null;
+  /** lo que alguien te pagó por un gasto (`MovCuenta.cobradoEn`): su cuenta, su posición y, si va en una suma, dentro de ella */
+  cobro?: { c: Cuenta; i: number; j: number | null } | null;
 }
 
 /**
@@ -586,7 +682,11 @@ export function movimientosCuenta(c: Cuenta, deudas: Deuda[], cuentas: Cuenta[] 
   const traspasos = cuentas.flatMap(o => (o.id === c.id ? [] : o.movimientos.flatMap((m, i): MovEnCuenta[] => (m.traspaso === c.id
     ? [{ fecha: m.fecha, concepto: m.concepto, tipo: 'entrada', importe: m.importe, notas: m.notas, pendiente: m.pendiente, propio: null, deuda: null, desde: { c: o, i } }]
     : []))));
-  return porFecha([...propios, ...deDeudas, ...traspasos]);
+  // lo cobrado por gastos (de esta o de otra cuenta) que entró en esta: cuenta en el saldo aunque el gasto esté pendiente
+  const cobros = cuentas.flatMap(o => o.movimientos.flatMap((m, i) => [{ x: m as MovDetalle, j: null as number | null }, ...(m.detalle ?? []).map((x, j) => ({ x, j }))]
+    .filter(({ x }) => x.tipo === 'salida' && x.persona && x.cobrado !== undefined && x.cobradoEn === c.id)
+    .map(({ x, j }): MovEnCuenta => ({ fecha: x.fecha, concepto: x.concepto, tipo: 'entrada', importe: x.cobrado!, notas: '', pendiente: false, persona: x.persona, propio: null, deuda: null, desde: null, cobro: { c: o, i, j } }))));
+  return porFecha([...propios, ...deDeudas, ...traspasos, ...cobros]);
 }
 
 type ConTipo = { tipo: TipoCuenta; importe: number; pendiente?: boolean };
@@ -603,7 +703,7 @@ export function juntar(movs: MovCuenta[], fecha: string, concepto: string, grupo
   const total = sumaCuenta(movs);
   return {
     fecha, concepto, tipo: total < 0 ? 'salida' : 'entrada', importe: Math.abs(total), notas: '', pendiente: false, grupo,
-    detalle: porFecha(movs.flatMap(m => m.detalle ?? [{ fecha: m.fecha, concepto: m.concepto, tipo: m.tipo, importe: m.importe, notas: m.notas }])),
+    detalle: porFecha(movs.flatMap(m => m.detalle ?? [{ fecha: m.fecha, concepto: m.concepto, tipo: m.tipo, importe: m.importe, notas: m.notas, ...(m.persona ? { persona: m.persona } : {}), ...(m.persona && m.cobrado !== undefined ? { cobrado: m.cobrado } : {}), ...(m.persona && m.cobrado !== undefined && m.cobradoEn ? { cobradoEn: m.cobradoEn } : {}) }])),
   };
 }
 
@@ -615,3 +715,38 @@ export const previsto = (movs: ConTipo[]): number => sumaCuenta(movs);
 
 /** El nombre de una cuenta sin mayúsculas ni tildes: dos cuentas no pueden llamarse igual (no se sabría cuál es cuál). */
 export const claveCuenta = (nombre: string): string => norm(nombre.trim());
+
+/** Para comparar nombres de personas: sin mayúsculas, tildes ni espacios de más. */
+export const clavePersona = (nombre: string): string => norm(nombre.trim());
+
+/** Los movimientos propios de todas las cuentas y lo que forma cada suma (donde puede ir una persona). */
+export const movsConPersona = (cuentas: Cuenta[]): MovDetalle[] =>
+  cuentas.flatMap(c => c.movimientos.flatMap((m): MovDetalle[] => [m, ...(m.detalle ?? [])])).filter(m => m.persona?.trim());
+
+/** Las fichas y, detrás, una vacía por cada persona que sale en un movimiento y no tiene ficha. */
+export function conTodas(fichas: FichaPersona[], cuentas: Cuenta[]): FichaPersona[] {
+  const r = [...fichas];
+  const vistas = new Set(fichas.map(p => clavePersona(p.nombre)));
+  for (const m of movsConPersona(cuentas)) {
+    const nombre = m.persona!.trim();
+    if (vistas.has(clavePersona(nombre))) continue;
+    vistas.add(clavePersona(nombre));
+    r.push({ nombre, notas: '', contacto: '' });
+  }
+  return r;
+}
+
+/** Cambia el nombre de una persona en todos los movimientos que la nombran (también dentro de las sumas). */
+export function renombrarPersona(cuentas: Cuenta[], antes: string, despues: string): Cuenta[] {
+  const k = clavePersona(antes);
+  const cambia = <T extends MovDetalle>(m: T): T => (m.persona && clavePersona(m.persona) === k ? { ...m, persona: despues } : m);
+  // (lo que no cambia sigue siendo el mismo objeto)
+  const cambiaMov = (m: MovCuenta): MovCuenta => {
+    const n = cambia(m);
+    return m.detalle?.some(x => cambia(x) !== x) ? { ...n, detalle: m.detalle.map(cambia) } : n;
+  };
+  return cuentas.map(c => {
+    const movs = c.movimientos.map(cambiaMov);
+    return movs.some((m, i) => m !== c.movimientos[i]) ? { ...c, movimientos: movs } : c;
+  });
+}

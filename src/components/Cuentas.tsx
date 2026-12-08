@@ -10,8 +10,8 @@
 // (en su sección, aparte por cuenta) y se pasa al saldo desde la de origen.
 // Cada cuenta es una hoja del archivo (ver src/lib/registro.ts).
 import { useState } from 'preact/hooks';
-import { claveCuenta, hoy, juntar, movimientosCuenta, nuevoId, pendienteCuenta, porFecha, previsto, round2, saldo, type Cuenta, type Datos, type Lado, type MovCuenta, type MovEnCuenta, type TipoCuenta } from '../lib/registro.ts';
-import { eur, fecha, numeroEditable, parseNum } from '../lib/format.ts';
+import { claveCuenta, clavePersona, conTodas, hoy, juntar, movimientosCuenta, nuevoId, pendienteCuenta, porFecha, previsto, round2, saldo, type Cuenta, type Datos, type Lado, type MovCuenta, type MovDetalle, type MovEnCuenta, type TipoCuenta } from '../lib/registro.ts';
+import { eur, fecha, norm, numeroEditable, parseNum } from '../lib/format.ts';
 import { t } from '../lib/i18n.ts';
 import { ModalFormulario } from './ModalFormulario.tsx';
 import { Selector } from './Selector.tsx';
@@ -26,6 +26,8 @@ interface Props {
   onAbrir(id: string | null): void;
   /** abre una deuda (desde un movimiento que viene de ella) */
   onIrDeuda(lado: Lado, id: string): void;
+  /** abre la página de una persona (su clave, `clavePersona`) */
+  onIrPersona(clave: string): void;
 }
 
 /** Cuenta nueva o editada: `id` es el de la que se edita (null si es nueva). */
@@ -48,7 +50,14 @@ interface EdicionMov {
   importe: string;
   desde: string;
   origen: { c: string; i: number } | null;
+  /** en un gasto de otra persona: lo que ya te ha pagado ('' = aún no) */
+  cobrado: string;
+  /** la persona se escribe a mano (alguien que aún no está en Personas) en vez de elegirla de la lista */
+  personaNueva?: boolean;
 }
+
+// la opción del desplegable de personas que deja escribir otra
+const OTRA_PERSONA = '\u0000otra';
 
 /**
  * Pendientes que se pasan al saldo: sus posiciones en la cuenta y la fecha del cargo. Con `junto` (al pasar un cargo
@@ -63,15 +72,33 @@ interface Pasar {
   grupo: string;
 }
 
+/**
+ * Lo que alguien te paga por un gasto que hiciste por él: el gasto (`i`, su posición en la cuenta abierta, y `j` si
+ * está dentro de una suma) y cuánto (puede ser más que el gasto). Se queda en el mismo gasto (`cobrado`), sin apuntar
+ * ninguna entrada (lo pidió el usuario).
+ */
+interface Cobro {
+  i: number;
+  j: number | null;
+  persona: string;
+  concepto: string;
+  gastado: number;
+  importe: string;
+  /** la cuenta a la que te entró ('' = ninguna) */
+  cuenta: string;
+}
+
 const sinTraspaso = ({ traspaso: _, ...m }: MovCuenta): MovCuenta => m;
+const sinPersona = ({ persona: _p, cobrado: _c, cobradoEn: _e, ...m }: MovCuenta): MovCuenta => m;
 
 const pastilla ='rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap';
 const tarjeta = 'flex cursor-pointer flex-col gap-1 rounded-xl border border-line bg-paper p-4.5 text-left transition hover:border-ink';
 
-export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props) {
+export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda, onIrPersona }: Props) {
   const [cuenta, setCuenta] = useState<EdicionCuenta | null>(null);
   const [mov, setMov] = useState<EdicionMov | null>(null);
   const [pasar, setPasar] = useState<Pasar | null>(null);
+  const [cobro, setCobro] = useState<Cobro | null>(null);
   // los pendientes desmarcados (los objetos de la cuenta: no cambian al reordenar), que no se pasan con su cargo; los
   // demás están marcados
   const [desmarcados, setDesmarcados] = useState<Set<MovCuenta>>(new Set());
@@ -89,6 +116,53 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
   const nombreCargo = (grupo?: string) => grupo?.trim() || t.cuentas.cargoConcepto;
   // los cargos que ya tiene la cuenta abierta, para proponerlos al apuntar un pendiente
   const nombresCargos = [...new Set((actual?.c.movimientos ?? []).filter(m => m.pendiente && m.grupo?.trim()).map(m => m.grupo!.trim()))];
+  // las personas (con ficha o que ya salen en algún movimiento), para proponerlas
+  const nombresPersonas = conTodas(datos.personas, datos.cuentas).map(p => p.nombre);
+
+  /** Abre «Me lo ha pagado» para un gasto pagado por otra persona (`j`: su posición dentro de la suma `i`). */
+  function abrirCobro(i: number, j: number | null = null) {
+    if (!actual) return;
+    const m: MovDetalle = j === null ? actual.c.movimientos[i] : actual.c.movimientos[i].detalle![j];
+    setCobro({ i, j, persona: m.persona!.trim(), concepto: m.concepto, gastado: m.importe, importe: numeroEditable(m.importe), cuenta: cuentaHabitual(m.persona!) });
+  }
+  /** La cuenta a la que suele entrar lo que paga una persona: la del último gasto suyo que lo dice; si no hay, ninguna. */
+  function cuentaHabitual(persona: string): string {
+    const k = clavePersona(persona);
+    return datos.cuentas.flatMap(c => c.movimientos.flatMap((m): MovDetalle[] => [m, ...(m.detalle ?? [])]))
+      .filter(m => m.cobradoEn && m.persona && clavePersona(m.persona) === k && datos.cuentas.some(c => c.id === m.cobradoEn))
+      .sort((a, b) => a.fecha.localeCompare(b.fecha)).pop()?.cobradoEn ?? '';
+  }
+  const importeCobro = cobro ? parseNum(cobro.importe) : null;
+  function aceptarCobro() {
+    if (!cobro || !actual || !importeCobro) return;
+    const { i, j, cuenta } = cobro;
+    const pago = { cobrado: Math.abs(importeCobro), ...(cuenta ? { cobradoEn: cuenta } : {}) };
+    // (sin la cuenta de antes, si la tenía)
+    const con = <T extends MovDetalle>({ cobradoEn: _, ...x }: T) => ({ ...x, ...pago });
+    cambiarCuenta(actual.c.id, c => ({
+      ...c,
+      movimientos: c.movimientos.map((m, k) => (k !== i ? m : j === null ? con(m) : { ...m, detalle: m.detalle!.map((x, l) => (l === j ? con(x) : x)) })),
+    }));
+    setCobro(null);
+  }
+  /** La pastilla de quien paga un movimiento: en un gasto, si ya lo ha pagado (y cuánto); en una entrada, de quién es. */
+  const pastillaPersona = (m: MovDetalle) => {
+    const p = m.persona?.trim();
+    if (!p) return null;
+    // (lleva a su página, en la pestaña Personas)
+    const ir = (color: string, texto: string) => (
+      <button class={`${pastilla} max-w-full cursor-pointer truncate hover:underline ${color}`} title={t.cuentas.verPersona} onClick={() => onIrPersona(clavePersona(p))}>{texto}</button>
+    );
+    if (m.tipo === 'entrada') return ir('bg-field text-ink-2', t.cuentas.deParteDe(p));
+    if (m.cobrado === undefined) return ir('bg-field text-ink-2', t.cuentas.loPaga(p));
+    const en = m.cobradoEn && datos.cuentas.find(c => c.id === m.cobradoEn);
+    return ir('bg-primary text-ink', en ? t.cuentas.pagadoPorEn(p, eur(m.cobrado), en.nombre) : t.cuentas.pagadoPor(p, eur(m.cobrado)));
+  };
+  /** El botón «Me lo ha pagado», en un gasto de otra persona que aún no ha pagado. */
+  const botonCobro = (m: MovDetalle, i: number, j: number | null = null) =>
+    m.tipo === 'salida' && m.persona?.trim() && m.cobrado === undefined
+      ? <button class={btn('ghost', 'small')} onClick={() => abrirCobro(i, j)}>{t.cuentas.meLoHaPagado}</button>
+      : null;
 
   const cambiarCuenta = (id: string, fn: (c: Cuenta) => Cuenta) =>
     onCambiar(d => ({ ...d, cuentas: d.cuentas.map(c => (c.id === id ? fn(c) : c)) }));
@@ -127,8 +201,14 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
       ...d,
       cuentas: d.cuentas.filter(y => y.id !== c.id).map(y => {
         const llegan = c.movimientos.filter(m => m.traspaso === y.id).map((m): MovCuenta => ({ ...sinTraspaso(m), tipo: 'entrada', grupo: '' }));
-        if (!llegan.length && !y.movimientos.some(m => m.traspaso === c.id)) return y;
-        return { ...y, movimientos: porFecha([...y.movimientos.map(m => (m.traspaso === c.id ? sinTraspaso(m) : m)), ...llegan]) };
+        // lo cobrado por sus gastos que entraba en esta otra: se queda aquí como una entrada de esa persona
+        const cobros = c.movimientos.flatMap((m): MovDetalle[] => [m, ...(m.detalle ?? [])])
+          .filter(m => m.tipo === 'salida' && m.persona && m.cobrado !== undefined && m.cobradoEn === y.id)
+          .map((m): MovCuenta => ({ fecha: m.fecha, concepto: m.concepto, tipo: 'entrada', importe: m.cobrado!, notas: '', pendiente: false, persona: m.persona }));
+        const sinEsta = <T extends MovDetalle>(m: T): T => (m.cobradoEn === c.id ? (({ cobradoEn: _, ...x }) => x as T)(m) : m);
+        const toca = (m: MovCuenta) => m.traspaso === c.id || m.cobradoEn === c.id || m.detalle?.some(x => x.cobradoEn === c.id);
+        if (!llegan.length && !cobros.length && !y.movimientos.some(toca)) return y;
+        return { ...y, movimientos: porFecha([...y.movimientos.map(m => (toca(m) ? { ...sinEsta(m.traspaso === c.id ? sinTraspaso(m) : m), ...(m.detalle ? { detalle: m.detalle.map(sinEsta) } : {}) } : m)), ...llegan, ...cobros]) };
       }),
       deudas: d.deudas.map(x => (x.movimientos.some(m => m.cuenta === c.id)
         ? { ...x, movimientos: x.movimientos.map(m => (m.cuenta === c.id ? { ...m, cuenta: '' } : m)) }
@@ -143,12 +223,12 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
   function abrirMov(i: number, tipo: TipoCuenta = 'entrada', pendiente = false, grupo = '', traspaso?: string) {
     if (!actual) return;
     const m: MovCuenta = i < 0 ? { fecha: hoy(), concepto: '', tipo, importe: 0, notas: '', pendiente, grupo, ...(traspaso ? { traspaso } : {}) } : actual.c.movimientos[i];
-    setMov({ i, m, importe: i < 0 ? '' : numeroEditable(m.importe), desde: '', origen: null });
+    setMov({ i, m, importe: i < 0 ? '' : numeroEditable(m.importe), desde: '', origen: null, cobrado: i >= 0 && m.cobrado !== undefined ? numeroEditable(m.cobrado) : '' });
   }
   /** Abre un traspaso que llega de otra cuenta (se cambia la salida de esa cuenta). */
   function abrirLlegada(desde: { c: Cuenta; i: number }) {
     const m: MovCuenta = { ...desde.c.movimientos[desde.i], tipo: 'entrada' };
-    setMov({ i: -1, m, importe: numeroEditable(m.importe), desde: desde.c.id, origen: { c: desde.c.id, i: desde.i } });
+    setMov({ i: -1, m, importe: numeroEditable(m.importe), desde: desde.c.id, origen: { c: desde.c.id, i: desde.i }, cobrado: '' });
   }
   const importeMov = mov ? parseNum(mov.importe) : null;
   // una salida puede ir a otra cuenta, también pendiente (entonces llega pendiente); una suma, no
@@ -163,8 +243,12 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
     // el cargo solo tiene sentido en lo pendiente (y en las sumas, que lo guardan para devolverlas a pendientes); el de
     // un traspaso que llega es cosa de la cuenta de origen
     const grupo = (mov.m.pendiente && !desde) || mov.m.detalle?.length ? mov.m.grupo?.trim() ?? '' : '';
-    const base = puedeTraspaso && mov.m.traspaso ? mov.m : sinTraspaso(mov.m);
-    const m: MovCuenta = { ...base, concepto: mov.m.concepto.trim(), notas: mov.m.notas.trim(), importe: Math.abs(importeMov), grupo };
+    const base = sinPersona(puedeTraspaso && mov.m.traspaso ? mov.m : sinTraspaso(mov.m));
+    // quien paga: no en un traspaso ni en una suma; lo que ya ha pagado, solo en un gasto
+    const persona = esTraspaso || mov.m.detalle?.length ? '' : mov.m.persona?.trim() ?? '';
+    const cobrado = persona && mov.m.tipo === 'salida' && mov.cobrado.trim() ? parseNum(mov.cobrado) : null;
+    const cobradoEn = cobrado !== null && mov.m.cobradoEn ? mov.m.cobradoEn : '';
+    const m: MovCuenta = { ...base, concepto: mov.m.concepto.trim(), notas: mov.m.notas.trim(), importe: Math.abs(importeMov), grupo, ...(persona ? { persona } : {}), ...(cobrado !== null ? { cobrado: Math.abs(cobrado) } : {}), ...(cobradoEn ? { cobradoEn } : {}) };
     const { i, origen } = mov;
     onCambiar(d => ({
       ...d,
@@ -329,7 +413,69 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
                 <span class={`${muted} text-xs`}>{t.cuentas.cargoNota}</span>
               </label>
             )}
+            {/* otra persona que paga esto (un gasto que hiciste por ella) o de parte de quién llega */}
+            {!esTraspaso && !mov.m.detalle?.length && (
+              <label class={`${campo} ${mov.m.tipo === 'salida' && mov.m.persona?.trim() ? '' : span2}`}>
+                <span class={etiqueta}>{mov.m.tipo === 'salida' ? t.cuentas.personaGasto : t.cuentas.personaEntrada}</span>
+                {mov.personaNueva ? (
+                  <span class="flex items-center gap-2">
+                    <input class={input} value={mov.m.persona ?? ''} placeholder={t.cuentas.personaEj}
+                      onInput={e => editarMov({ persona: e.currentTarget.value })} />
+                    <button type="button" class="shrink-0 cursor-pointer text-xs font-semibold text-muted underline hover:text-ink"
+                      onClick={() => setMov({ ...mov, personaNueva: false, m: { ...mov.m, persona: '' } })}>{t.cuentas.personaLista}</button>
+                  </span>
+                ) : (
+                  // con la ficha de su nombre (aunque esté escrito con otras mayúsculas), para que salga elegida
+                  <Selector valor={nombresPersonas.find(n => clavePersona(n) === clavePersona(mov.m.persona ?? '')) ?? mov.m.persona?.trim() ?? ''}
+                    vacio={t.cuentas.personaNadie}
+                    opciones={[...nombresPersonas, { valor: OTRA_PERSONA, texto: t.cuentas.personaOtra }]}
+                    onChange={v => (v === OTRA_PERSONA ? setMov({ ...mov, personaNueva: true, m: { ...mov.m, persona: '' } }) : editarMov({ persona: v }))} />
+                )}
+                {!(mov.m.tipo === 'salida' && mov.m.persona?.trim()) && (
+                  <span class={`${muted} text-xs`}>{mov.m.tipo === 'salida' ? t.cuentas.personaGastoNota : t.cuentas.personaEntradaNota}</span>
+                )}
+              </label>
+            )}
+            {!esTraspaso && !mov.m.detalle?.length && mov.m.tipo === 'salida' && mov.m.persona?.trim() && (
+              <label class={campo}>
+                <span class={etiqueta}>{t.cuentas.yaPagado}</span>
+                <input class={`${input} text-right tabular-nums`} inputMode="decimal" value={mov.cobrado} placeholder={t.cuentas.yaPagadoEj}
+                  onInput={e => {
+                    const v = e.currentTarget.value;
+                    // al empezar a escribirlo, la cuenta de siempre de esa persona
+                    setMov({ ...mov, cobrado: v, m: !mov.cobrado.trim() && !mov.m.cobradoEn ? { ...mov.m, cobradoEn: cuentaHabitual(mov.m.persona!) } : mov.m });
+                  }} />
+              </label>
+            )}
+            {!esTraspaso && !mov.m.detalle?.length && mov.m.tipo === 'salida' && mov.m.persona?.trim() && mov.cobrado.trim() && (
+              <label class={`${campo} ${span2}`}>
+                <span class={etiqueta}>{t.cuentas.cobroCuenta}</span>
+                <Selector valor={mov.m.cobradoEn ?? ''} vacio={t.cuentas.cobroNinguna} onChange={v => editarMov({ cobradoEn: v })}
+                  opciones={datos.cuentas.map(o => ({ valor: o.id, texto: o.nombre }))} />
+                <span class={`${muted} text-xs`}>{t.cuentas.cobroCuentaNota}</span>
+              </label>
+            )}
           </div>
+        </ModalFormulario>
+      )}
+
+      {cobro && (
+        <ModalFormulario titulo={t.cuentas.cobroTitulo(cobro.persona)} valido={!!importeCobro} aceptar={t.comun.aceptar}
+          onAceptar={aceptarCobro} onCancelar={() => setCobro(null)}>
+          <p class={`${muted} mb-3 text-[13px]`}>{t.cuentas.cobroGasto(cobro.concepto || t.cuentas.tipo.salida, eur(cobro.gastado))}</p>
+          <label class={campo}>
+            <span class={etiqueta}>{t.cuentas.cobroImporte}</span>
+            <input class={`${input} text-right tabular-nums`} inputMode="decimal" value={cobro.importe}
+              onInput={e => setCobro({ ...cobro, importe: e.currentTarget.value })} />
+          </label>
+          <label class={`${campo} mt-3.5`}>
+            <span class={etiqueta}>{t.cuentas.cobroCuenta}</span>
+            <Selector valor={cobro.cuenta} vacio={t.cuentas.cobroNinguna} onChange={v => setCobro({ ...cobro, cuenta: v })}
+              opciones={datos.cuentas.map(o => ({ valor: o.id, texto: o.nombre }))} />
+          </label>
+          {importeCobro !== null && importeCobro !== 0 && (
+            <p class={`${muted} mt-2 text-xs`}>{t.cuentas.cobroNota(conSigno(round2(Math.abs(importeCobro) - cobro.gastado)), datos.cuentas.find(o => o.id === cobro.cuenta)?.nombre ?? '')}</p>
+          )}
         </ModalFormulario>
       )}
 
@@ -462,6 +608,7 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
                           <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                             <span class="max-w-full truncate font-semibold">{titulo}</span>
                             {destino && <span class={`${pastilla} max-w-full truncate bg-field text-ink-2`}>{t.cuentas.aCuenta(destino.nombre)}</span>}
+                            {pastillaPersona(m)}
                           </p>
                           <p class="truncate text-xs text-muted">{[fecha(m.fecha), m.notas].filter(Boolean).join(' · ')}</p>
                         </div>
@@ -471,7 +618,8 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
                             <button class={btn('ghost', 'small')} onClick={() => onAbrir(m.desde!.c.id)}>{t.cuentas.verTraspaso}</button>
                             <button class={btn('ghost', 'small')} onClick={() => abrirLlegada(m.desde!)}>{t.comun.editar}</button>
                           </span>
-                        ) : <span class="ml-auto flex items-center gap-2">
+                        ) : <span class="ml-auto flex flex-wrap items-center justify-end gap-2">
+                          {botonCobro(m, m.propio!)}
                           <button class={btn(ms.length > 1 ? 'ghost' : 'primary', 'small')}
                             onClick={() => setPasar({ indices: [m.propio!], fecha: hoy(), junto: false, concepto: '', grupo })}>{t.cuentas.pasar}</button>
                           <button class={btn('ghost', 'small')} onClick={() => abrirMov(m.propio!)}>{t.comun.editar}</button>
@@ -503,7 +651,7 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
             const detalle = m.detalle ?? [];
             const abierto = m.propio !== null && desplegadas.includes(m.propio);
             return (
-              <li key={m.deuda ? `${m.deuda.x.id}:${m.deuda.i}` : m.desde ? `t:${m.desde.c.id}:${m.desde.i}` : `p:${m.propio}`} class={`${listaFila} flex-wrap`}>
+              <li key={m.deuda ? `${m.deuda.x.id}:${m.deuda.i}` : m.desde ? `t:${m.desde.c.id}:${m.desde.i}` : m.cobro ? `c:${m.cobro.c.id}:${m.cobro.i}:${m.cobro.j}` : `p:${m.propio}`} class={`${listaFila} flex-wrap`}>
                 <div class="min-w-0 flex-1">
                   {/* si no cabe, la pastilla baja de línea en vez de cortar el concepto */}
                   <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -514,6 +662,8 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
                         {m.desde ? t.cuentas.desdeCuenta(otra.nombre) : t.cuentas.aCuenta(otra.nombre)}
                       </span>
                     )}
+                    {pastillaPersona(m)}
+                    {m.cobro && <span class={`${pastilla} max-w-full truncate bg-field text-ink-2`} title={t.cuentas.cobroDeGastoNota}>{t.cuentas.cobroDeGasto(m.cobro.c.nombre)}</span>}
                     {detalle.length > 0 && (
                       <button class={`${pastilla} cursor-pointer bg-field text-ink-2 hover:bg-primary hover:text-ink`} aria-expanded={abierto}
                         onClick={() => desplegar(m.propio!)}>
@@ -531,8 +681,11 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
                     <button class={btn('ghost', 'small')} onClick={() => onAbrir(m.desde!.c.id)}>{t.cuentas.verTraspaso}</button>
                     <button class={btn('ghost', 'small')} onClick={() => abrirLlegada(m.desde!)}>{t.comun.editar}</button>
                   </>
+                ) : m.cobro ? (
+                  <button class={btn('ghost', 'small')} onClick={() => onAbrir(m.cobro!.c.id)}>{t.cuentas.verGasto}</button>
                 ) : (
                   <>
+                    {botonCobro(m, m.propio!)}
                     <button class={btn('ghost', 'small')} onClick={() => abrirMov(m.propio!)}>{t.comun.editar}</button>
                     <button class={icon} title={t.comun.eliminar} onClick={() => {
                       if (confirm(t.cuentas.confirmarEliminarMov(titulo, eur(m.importe)))) {
@@ -546,12 +699,14 @@ export function Cuentas({ datos, onCambiar, abierta, onAbrir, onIrDeuda }: Props
                     <p class={`${muted} mb-1 text-xs`}>{t.cuentas.detalleNota}</p>
                     <ul>
                       {detalle.map((x, j) => (
-                        <li key={j} class="flex items-baseline gap-3 border-t border-line py-1.5 text-[13px] first:border-t-0">
-                          <span class="min-w-0 flex-1 truncate">
+                        <li key={j} class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-1.5 text-[13px] first:border-t-0">
+                          <span class="min-w-0 flex-1 basis-40 truncate">
                             {x.concepto || t.cuentas.tipo[x.tipo]}
                             <span class="text-muted"> · {[fecha(x.fecha), x.notas].filter(Boolean).join(' · ')}</span>
                           </span>
+                          {pastillaPersona(x)}
                           <span class="whitespace-nowrap tabular-nums">{x.tipo === 'salida' ? '−' : '+'}{eur(x.importe)}</span>
+                          {botonCobro(x, m.propio!, j)}
                         </li>
                       ))}
                     </ul>

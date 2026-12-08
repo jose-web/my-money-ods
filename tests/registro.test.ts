@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 Object.assign(globalThis, { DOMParser, XMLSerializer });
-const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe, movimientosCuenta, saldo, tipoEnCuenta, pendienteCuenta, previsto, juntar } = await import('../src/lib/registro.ts');
+const { abrir, guardar, cifras, nuevoId, pendiente, mesesCon, totalesDe, mesDe, movimientosCuenta, saldo, tipoEnCuenta, pendienteCuenta, previsto, juntar, conTodas, renombrarPersona } = await import('../src/lib/registro.ts');
 const { OdsDocument } = await import('../src/lib/ods.ts');
 const i18n = await import('../src/lib/i18n.ts');
 const { setIdioma } = i18n;
 const { parseNum, numeroEditable } = await import('../src/lib/format.ts');
 const { estimar, sumarMeses } = await import('../src/lib/estimacion.ts');
 const { textoDatos, versionesDatos, fraseEstimacion } = await import('../src/lib/contexto.ts');
-const { rangoMeses, porMes, devuelto } = await import('../src/lib/estadisticas.ts');
+const { rangoMeses, porMes, devuelto, porPersona } = await import('../src/lib/estadisticas.ts');
 const { textoCompartir } = await import('../src/lib/compartir.ts');
 import type { Cuenta, Deuda, Lado, Movimiento } from '../src/lib/registro.ts';
 // el test va en español (en Node el idioma del sistema podría ser otro)
@@ -290,6 +290,105 @@ assert.deepEqual([tipoEnCuenta('debo', 'prestamo'), tipoEnCuenta('debo', 'pago')
   assert.deepEqual(lm.datos.cuentas[0].movimientos.map(m => [m.concepto, m.pendiente, m.traspaso ? 1 : 0]), [['Nómina', false, 0], ['Ahorro', true, 1], ['Más ahorro', true, 1]]);
 }
 
+// lo que paga otra persona: un gasto con PERSONA (y COBRADO cuando te lo paga) y la entrada «de parte de» en otra cuenta
+{
+  const { registro: r, datos: dd } = await abrir(readFileSync('public/plantilla.ods'));
+  const visa: Cuenta = { id: nuevoId(), nombre: 'Santander', notas: '', movimientos: [
+    { fecha: '2026-03-02', concepto: 'Cena', tipo: 'salida', importe: 15.3, notas: '', pendiente: true, grupo: 'Visa', persona: 'Chico', cobrado: 20 },
+    { fecha: '2026-03-10', concepto: 'Regalo', tipo: 'salida', importe: 30, notas: '', pendiente: true, grupo: 'Visa', persona: 'chico' },
+    { fecha: '2026-03-12', concepto: 'Mío', tipo: 'salida', importe: 5, notas: '', pendiente: true, grupo: 'Visa' },
+  ] };
+  const revolut: Cuenta = { id: nuevoId(), nombre: 'Revolut', notas: '', movimientos: [
+    { fecha: '2026-03-05', concepto: 'Cena', tipo: 'entrada', importe: 20, notas: '', pendiente: false, persona: 'Chico' },
+    { fecha: '2026-04-01', concepto: 'Extra', tipo: 'entrada', importe: 50, notas: '', pendiente: false, persona: 'Chico' },
+  ] };
+  dd.cuentas.push(visa, revolut);
+  const esperado = [{ nombre: 'Chico', gastado: 45.3, cobrado: 70, diferencia: 24.7, porCobrar: 30, meses: [
+    { mes: '2026-04', gastado: 0, cobrado: 50, diferencia: 50 }, { mes: '2026-03', gastado: 45.3, cobrado: 20, diferencia: -25.3 },
+  ] }];
+  assert.deepEqual(porPersona(dd.cuentas), esperado);
+  // al juntar el cargo, el detalle conserva quién paga y lo cobrado
+  visa.movimientos = [juntar(visa.movimientos, '2026-03-31', 'Visa', 'Visa')];
+  assert.deepEqual(porPersona(dd.cuentas), esperado);
+  const dt = await OdsDocument.open(await guardar(r, dd));
+  assert.deepEqual(dt.sheet('Cuenta · Santander').readRows(5, 9, 2, 3), [['PERSONA', 'COBRADO'], [null, null], ['Chico', 20]]);
+  const lt = await abrir(await dt.toBytes());
+  assert.deepEqual(porPersona(lt.datos.cuentas), esperado);
+  assert.deepEqual(lt.datos.cuentas[0].movimientos[0].detalle!.map(x => [x.concepto, x.persona, x.cobrado]), [['Cena', 'Chico', 20], ['Regalo', 'chico', undefined], ['Mío', undefined, undefined]]);
+}
+
+// lo apuntado como ya pagado en el gasto («Ya te ha pagado», sin entrada en ninguna cuenta) también cuenta, en el mes
+// del gasto; con entrada del mismo importe («Me lo ha pagado»), solo la entrada, en su mes
+{
+  const c: Cuenta = { id: nuevoId(), nombre: 'Visa', notas: '', movimientos: [
+    { fecha: '2026-05-03', concepto: 'Súper', tipo: 'salida', importe: 20.5, notas: '', pendiente: false, persona: 'Jairo', cobrado: 25 },
+    { fecha: '2026-05-20', concepto: 'Luz', tipo: 'salida', importe: 30, notas: '', pendiente: false, persona: 'Jairo', cobrado: 30 },
+    { fecha: '2026-06-02', concepto: 'Luz', tipo: 'entrada', importe: 30, notas: '', pendiente: false, persona: 'jairo' },
+    { fecha: '2026-06-03', concepto: 'Otro', tipo: 'entrada', importe: 30, notas: '', pendiente: false, persona: 'Jairo' },
+  ] };
+  assert.deepEqual(porPersona([c]), [{ nombre: 'Jairo', gastado: 50.5, cobrado: 85, diferencia: 34.5, porCobrar: 0, meses: [
+    { mes: '2026-06', gastado: 0, cobrado: 60, diferencia: 60 }, { mes: '2026-05', gastado: 50.5, cobrado: 25, diferencia: -25.5 },
+  ] }]);
+}
+
+// lo cobrado por un gasto, con la cuenta a la que entró: es el mismo movimiento; esa cuenta lo ve como entrada (saldo)
+{
+  const { registro: r, datos: dd } = await abrir(readFileSync('public/plantilla.ods'));
+  const revolut: Cuenta = { id: nuevoId(), nombre: 'Revolut', notas: '', movimientos: [] };
+  const visa: Cuenta = { id: nuevoId(), nombre: 'Visa', notas: '', movimientos: [
+    { fecha: '2026-05-03', concepto: 'Súper', tipo: 'salida', importe: 20.5, notas: '', pendiente: true, grupo: 'Visa', persona: 'Jairo', cobrado: 25, cobradoEn: revolut.id },
+    juntar([{ fecha: '2026-05-04', concepto: 'Cine', tipo: 'salida', importe: 8, notas: '', pendiente: true, persona: 'Jairo', cobrado: 10, cobradoEn: revolut.id }], '2026-05-31', 'Cargo'),
+  ] };
+  dd.cuentas.push(revolut, visa);
+  const enRevolut = movimientosCuenta(revolut, [], dd.cuentas);
+  assert.deepEqual(enRevolut.map(m => [m.concepto, m.tipo, m.importe, m.persona, m.cobro?.c.nombre, m.cobro?.j]), [['Súper', 'entrada', 25, 'Jairo', 'Visa', null], ['Cine', 'entrada', 10, 'Jairo', 'Visa', 0]]);
+  assert.equal(saldo(enRevolut), 35);
+  // en Visa el gasto sigue pendiente y su saldo no cambia
+  assert.equal(saldo(movimientosCuenta(visa, [], dd.cuentas)), -8);
+  // y en Personas no cuenta doble
+  assert.equal(porPersona(dd.cuentas)[0].cobrado, 35);
+  const dt = await OdsDocument.open(await guardar(r, dd));
+  assert.deepEqual(dt.sheet('Cuenta · Revolut').readRows(6, 1, 11, 2).map(x => [x[2], x[3], x[8], x[9], x[10]]), [['ENTRADA', 25, 'Jairo', null, 'Visa'], ['ENTRADA', 10, 'Jairo', null, 'Visa']]);
+  assert.deepEqual(dt.sheet('Cuenta · Visa').readRows(6, 9, 3, 3), [['Jairo', 25, 'Revolut'], [null, null, null], ['Jairo', 10, 'Revolut']]);
+  const lt = await abrir(await dt.toBytes());
+  const [lr, lv] = lt.datos.cuentas;
+  assert.equal(lr.movimientos.length, 0);
+  assert.equal(lv.movimientos[0].cobradoEn, lr.id);
+  assert.equal(lv.movimientos[1].detalle![0].cobradoEn, lr.id);
+  assert.equal(saldo(movimientosCuenta(lr, [], lt.datos.cuentas)), 35);
+  // una entrada con COBRADO EN sin su gasto (escrita a mano) se queda como entrada normal
+  const sh = dt.sheet('Cuenta · Revolut');
+  sh.writeRows(8, 1, [[null, 'Bizum', 'ENTRADA', 7, null, null, null, null, 'Ana', null, 'Visa']]);
+  const lm = await abrir(await dt.toBytes());
+  assert.deepEqual(lm.datos.cuentas[0].movimientos.map(m => [m.concepto, m.importe, m.persona]), [['Bizum', 7, 'Ana']]);
+}
+
+// las fichas de las personas: hoja Personas; las que solo salen en movimientos también tienen ficha; cambiar el nombre
+{
+  const { registro: r, datos: dd } = await abrir(readFileSync('public/plantilla.ods'));
+  assert.deepEqual(dd.personas, []);
+  dd.cuentas.push({ id: nuevoId(), nombre: 'Visa', notas: '', movimientos: [
+    { fecha: '2026-03-02', concepto: 'Cena', tipo: 'salida', importe: 15.3, notas: '', pendiente: false, persona: 'jairo' },
+    juntar([{ fecha: '2026-03-03', concepto: 'Cine', tipo: 'salida', importe: 8, notas: '', pendiente: true, persona: 'Jairo' }], '2026-03-31', 'Visa'),
+    { fecha: '2026-03-04', concepto: 'Pan', tipo: 'salida', importe: 2, notas: '', pendiente: false, persona: 'Ana' },
+  ] });
+  dd.personas = [{ nombre: 'Jairo', notas: 'Compañero de piso', contacto: '600 000 000' }];
+  assert.deepEqual(conTodas(dd.personas, dd.cuentas).map(p => p.nombre), ['Jairo', 'Ana']);
+  const dt = await OdsDocument.open(await guardar(r, dd));
+  assert.deepEqual(dt.sheet('Personas').readRows(1, 1, 3, 3), [['PERSONA', 'DESCRIPCIÓN', 'CONTACTO'], ['Jairo', 'Compañero de piso', '600 000 000'], ['Ana', null, null]]);
+  const lt = await abrir(await dt.toBytes());
+  assert.deepEqual(lt.datos.personas, [{ nombre: 'Jairo', notas: 'Compañero de piso', contacto: '600 000 000' }, { nombre: 'Ana', notas: '', contacto: '' }]);
+  // renombrar: también dentro de las sumas, sin tocar a los demás
+  const ren = renombrarPersona(lt.datos.cuentas, 'JAIRO', 'Jairo García');
+  assert.deepEqual(ren[0].movimientos.map(m => [m.persona, m.detalle?.[0].persona]), [['Jairo García', undefined], ['Ana', undefined], [undefined, 'Jairo García']]);
+  assert.equal(ren[0].movimientos[1], lt.datos.cuentas[0].movimientos[1]);
+  // al quitar una ficha y guardar, la hoja no se queda con filas de antes
+  lt.datos.personas = [{ nombre: 'Ana', notas: '', contacto: '' }];
+  lt.datos.cuentas = [];
+  const dt2 = await OdsDocument.open(await guardar(lt.registro, lt.datos));
+  assert.deepEqual(dt2.sheet('Personas').readRows(2, 1, 1, 3), [['Ana'], [null], [null]]);
+}
+
 // estimación de cuándo queda saldada: al ritmo medio de los pagos desde el primero hasta hoy
 assert.equal(sumarMeses('2026-11', 3), '2027-02');
 const hipoteca = deuda('debo', 'Banco', 'Casa', [mov('2026-01-01', 'prestamo', 12000), mov('2026-02-01', 'pago', 500), mov('2026-03-01', 'pago', 500)]);
@@ -312,12 +411,12 @@ const lenta = estimar(deuda('debo', 'X', '', [mov('2020-01-01', 'prestamo', 1e6)
 assert.ok(lenta.tipo === 'estimada' && lenta.meses === 1200);
 
 // los datos para la IA: cifras, estimación, movimientos y totales; recortados si son muchos
-const paraIA = textoDatos({ deudas: [hipoteca], cuentas: [], ajustes: datos.ajustes }, '2026-04-01').replace(/\s+/g, ' ');
+const paraIA = textoDatos({ deudas: [hipoteca], cuentas: [], personas: [], ajustes: datos.ajustes }, '2026-04-01').replace(/\s+/g, ' ');
 assert.ok(paraIA.includes('Banco · Casa: prestado 12.000,00 €, devuelto 1000,00 €, pendiente 11.000,00 €.'), paraIA);
 assert.ok(paraIA.includes('Estimación: Al ritmo de 515,89 €'));
 assert.ok(paraIA.includes('01/02/2026 pago 500,00 €'));
 assert.ok(paraIA.includes('TOTALES: debo 11.000,00 €; me deben 0,00 €'));
-const muchas = { deudas: Array.from({ length: 40 }, (_, i) => deuda('debo', `Persona ${i}`, 'Algo', Array.from({ length: 30 }, (_, j) => mov(`2026-01-${String(j % 28 + 1).padStart(2, '0')}`, j ? 'pago' : 'prestamo', 100)))), cuentas: [], ajustes: datos.ajustes };
+const muchas = { deudas: Array.from({ length: 40 }, (_, i) => deuda('debo', `Persona ${i}`, 'Algo', Array.from({ length: 30 }, (_, j) => mov(`2026-01-${String(j % 28 + 1).padStart(2, '0')}`, j ? 'pago' : 'prestamo', 100)))), cuentas: [], personas: [], ajustes: datos.ajustes };
 const versiones = versionesDatos(muchas, '2026-04-01');
 assert.ok(versiones.every(v => v.length <= 9000) || versiones.length === 1);
 assert.ok(versiones[versiones.length - 1].includes('Persona 39'), 'aunque se recorte, salen todas las deudas');

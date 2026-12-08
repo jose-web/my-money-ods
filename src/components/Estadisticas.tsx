@@ -3,8 +3,8 @@
 // cada deuda; y, con un mes elegido, sus movimientos. Los gráficos son SVG a mano (sin librerías).
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cifras, hoy, mesDe, mesesCon, porFecha, totalesDe, type Datos, type Lado } from '../lib/registro.ts';
-import { devuelto, porMes, rangoMeses } from '../lib/estadisticas.ts';
+import { cifras, clavePersona, hoy, mesDe, mesesCon, porFecha, totalesDe, type Datos, type Lado } from '../lib/registro.ts';
+import { devuelto, porMes, porPersona, rangoMeses, type Persona } from '../lib/estadisticas.ts';
 import { eur, eurCorto, fecha, mayuscula, mesAnio, mesCorto, porcentaje } from '../lib/format.ts';
 import { Selector } from './Selector.tsx';
 import { btn, empty, etiqueta, filtro, filtros, h2, lista, listaFila, muted, panel, panelHead } from './ui.ts';
@@ -17,6 +17,8 @@ interface Props {
   /** mes con el que se filtra («2026-10»), o vacío */
   mes: string;
   onMes(mes: string): void;
+  /** abre la página de una persona (su clave, `clavePersona`) */
+  onIrPersona(clave: string): void;
 }
 
 // el color de cada lado, como clases (Tailwind solo genera lo que ve escrito)
@@ -26,7 +28,7 @@ const COLOR: Record<Lado, { fill: string; stroke: string; bg: string; suave: str
 };
 const LADOS = ['debo', 'meDeben'] as const;
 
-export function Estadisticas({ datos, onIr, mes, onMes }: Props) {
+export function Estadisticas({ datos, onIr, mes, onMes, onIrPersona }: Props) {
   const meses = mesesCon(datos.deudas);
   const actual = hoy().slice(0, 7);
   const ultimos12 = porMes(datos.deudas, rangoMeses(datos.deudas, actual, 12));
@@ -48,7 +50,12 @@ export function Estadisticas({ datos, onIr, mes, onMes }: Props) {
       )}
     </div>
   );
-  if (!meses.length) return <div>{cabecera}<section class={panel}><p class={empty}>{t.estadisticas.sinDatos}</p></section></div>;
+  // lo que te pagan otros (ver la pestaña Personas); sale aunque no haya deudas
+  const personas = porPersona(datos.cuentas);
+  const seccionPersonas = personas.length > 0 && <Personas personas={personas} mes={mes} onIr={onIrPersona} />;
+  if (!meses.length) {
+    return <div class="flex flex-col gap-5">{cabecera}{seccionPersonas || <section class={panel}><p class={empty}>{t.estadisticas.sinDatos}</p></section>}</div>;
+  }
 
   const deudas = datos.deudas.map(d => ({ d, c: cifras(d) })).filter(({ c }) => c.prestado > 0)
     .sort((a, b) => (a.d.lado === b.d.lado ? b.c.pendiente - a.c.pendiente : a.d.lado === 'debo' ? -1 : 1));
@@ -168,6 +175,8 @@ export function Estadisticas({ datos, onIr, mes, onMes }: Props) {
         </section>
       )}
 
+      {seccionPersonas}
+
       <details class={`${panel} text-[13px]`}>
         <summary class="cursor-pointer font-semibold">{t.estadisticas.verTabla}</summary>
         <div class="mt-3 overflow-x-auto">
@@ -197,6 +206,63 @@ export function Estadisticas({ datos, onIr, mes, onMes }: Props) {
 }
 
 // ------------------------------------------------------------ piezas
+
+/** «+4,70 €» o «−3,00 €»: la diferencia lleva siempre su signo */
+const conSigno = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${eur(Math.abs(n))}`;
+
+/**
+ * Lo que te pagan otras personas por lo que pagaste por ellas (ver `porPersona`): por persona, el total y una tabla mes
+ * a mes (el mes elegido, resaltado). El nombre lleva a su página en Personas.
+ */
+function Personas({ personas, mes, onIr }: { personas: Persona[]; mes: string; onIr(clave: string): void }) {
+  const total = personas.reduce((s, p) => ({ gastado: s.gastado + p.gastado, cobrado: s.cobrado + p.cobrado }), { gastado: 0, cobrado: 0 });
+  const dif = Math.round((total.cobrado - total.gastado) * 100) / 100;
+  return (
+    <section class={panel}>
+      <h2 class={h2}>{t.estadisticas.personas}</h2>
+      <p class={`${muted} mb-1 text-[13px]`}>{t.estadisticas.personasNota}</p>
+      {personas.length > 1 && (
+        <p class="mb-1 text-[13px] text-ink-2 tabular-nums">
+          {t.estadisticas.personasTotal(eur(total.gastado), eur(total.cobrado))} · <b class={dif < 0 ? 'text-danger' : 'text-ok'}>{conSigno(dif)}</b>
+        </p>
+      )}
+      <div class="mt-4 flex flex-col gap-6">
+        {personas.map(p => (
+          <div key={p.nombre}>
+            <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <button class="min-w-0 cursor-pointer truncate text-left text-[15px] font-semibold hover:underline" onClick={() => onIr(clavePersona(p.nombre))}>{p.nombre}</button>
+              <p class="text-[13px] text-ink-2 tabular-nums">
+                {t.personas.resumen(eur(p.gastado), eur(p.cobrado))} · <b class={p.diferencia < 0 ? 'text-danger' : 'text-ok'}>{conSigno(p.diferencia)}</b>
+                {p.porCobrar > 0 && <span class="text-muted"> · {t.personas.porCobrar(eur(p.porCobrar))}</span>}
+              </p>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full border-collapse text-[13px] tabular-nums">
+                <thead>
+                  <tr class="text-left text-[11px] tracking-[.08em] text-muted uppercase">
+                    {[t.estadisticas.mes, t.personas.pagaste, t.personas.tePago, t.personas.diferenciaCol].map((h, i) => (
+                      <th key={h} class={`border-b border-line px-2 py-2 ${i ? 'text-right' : ''}`}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {p.meses.map(m => (
+                    <tr key={m.mes} class={m.mes === mes ? 'bg-field font-semibold' : ''}>
+                      <td class="border-b border-line px-2 py-1.5 whitespace-nowrap">{mayuscula(mesAnio(m.mes))}</td>
+                      <td class="border-b border-line px-2 py-1.5 text-right whitespace-nowrap">{eur(m.gastado)}</td>
+                      <td class="border-b border-line px-2 py-1.5 text-right whitespace-nowrap">{eur(m.cobrado)}</td>
+                      <td class={`border-b border-line px-2 py-1.5 text-right whitespace-nowrap ${m.diferencia < 0 ? 'text-danger' : ''}`}>{conSigno(m.diferencia)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 /** Lo devuelto de un lado, en un anillo con el porcentaje dentro. */
 function Anillo({ parte, lado }: { parte: number; lado: Lado }) {

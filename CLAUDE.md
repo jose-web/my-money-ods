@@ -32,6 +32,7 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
 | `src/components/Estadisticas.tsx` | Gráficos en SVG a mano (anillos, barras por mes, líneas de lo pendiente, progreso por deuda, tabla) y los movimientos del mes elegido |
 | `src/lib/estadisticas.ts` | Cifras de los gráficos: `rangoMeses`, `porMes`, `devuelto` |
 | `src/components/Deudas.tsx` | Un lado (`debo` o `meDeben`): tarjetas de deudas, saldadas aparte y, al abrir una, sus movimientos; modales de deuda y de movimiento |
+| `src/components/Personas.tsx` | Personas que te pagan cosas: fichas (nombre, descripción, contacto; renombrar cambia sus movimientos) y, al abrir una, lo que le has sacado, mes a mes y sus movimientos |
 | `src/components/Cuentas.tsx` | Cuentas (Santander, BBVA…): tarjetas con su saldo y, al abrir una, sus movimientos propios (editables) y los de las deudas que pasan por ella (con «Ver deuda») |
 | `src/components/AjustesForm.tsx` | Hoja Ajustes (solo el correo de las copias) |
 | `src/components/{Selector,ModalFormulario,ModalCorreo,ElegirDrive,PaginaDrive}.tsx`, `ui.ts` | Del original |
@@ -116,6 +117,40 @@ Antes de dar un cambio por bueno: `check`, `test` y `build`. El usuario suele te
     destino; en la de destino va copiada como ENTRADA con el origen, para que el SALDO cuadre, y al leer se salta. Si
     una entrada con TRASPASO no tiene su salida en la otra cuenta (fecha + importe), se le crea allí (escrito a mano).
     Borrar una cuenta deja sus traspasos en la otra como entrada o salida normal (su saldo no cambia).
+- **Lo que te pagan otros** (lo pidió el usuario: paga cosas con la tarjeta por otra persona, que luego le paga, a
+  veces más, a otra cuenta, y quiere verlo mes a mes y la diferencia). No es una deuda: `MovCuenta.persona` (en una
+  salida, «Lo paga»; en una entrada, «De parte de») y `MovCuenta.cobrado` (en la salida, lo que la persona pagó por
+  ella; sin él, aún no). Columnas I (PERSONA) y J (COBRADO) de la hoja de cuenta, también en las filas DETALLE (el
+  detalle de una suma las conserva, y «Me lo ha pagado» funciona dentro de una suma). «Me lo ha pagado» en el gasto:
+  solo el importe (puede ser más) → pone `cobrado` en el mismo gasto. **No apunta ninguna entrada** (lo pidió el
+  usuario: «déjalo en la misma transacción»; antes pedía cuenta y fecha y añadía una entrada en otra cuenta). Se
+  cambia en «Ya te ha pagado» al editar el gasto.
+  - **A qué cuenta entró** (lo pidió el usuario después): `MovCuenta.cobradoEn` (id; también en el detalle de una suma),
+    elegido en «Me lo ha pagado» y en «Te entró en la cuenta» al editar (propone la del último gasto de esa persona; «Ninguna»
+    vale). Como un traspaso: `movimientosCuenta` le pone a esa cuenta una entrada derivada (`MovEnCuenta.cobro`: cuenta,
+    posición y `j` en la suma) que cuenta en su saldo aunque el gasto siga pendiente, con «Por un gasto en X» y «Ver
+    gasto»; no se edita allí. Fecha = la del gasto. En la hoja, columna K (COBRADO EN): en el gasto, la cuenta a la que
+    entró; en esa cuenta, copiada como ENTRADA con PERSONA y K = la cuenta del gasto (el SALDO cuadra); al leer se salta,
+    salvo que no tenga gasto que la explique (escrita a mano) → entrada normal. Borrar la cuenta del gasto deja en la otra
+    una entrada con la persona; borrar la de destino quita `cobradoEn`. `porPersona` no ve estas copias (lee
+    `c.movimientos`), así que no cuenta doble. Cifras: `porPersona` (nombres sin mayúsculas ni tildes,
+  `clavePersona`): pagado, cobrado, diferencia (cobrado − gastado, por fecha de cada movimiento), lo que falta por
+  pagar y mes a mes. **Lo pagado** (`pagosDe`, lo pidió el usuario: había puesto 25 en «Ya te ha pagado» y salía
+  «te pagó 0») = sus entradas + el `cobrado` de cada gasto (con la fecha del gasto) salvo que haya una entrada suya
+  del mismo importe (la más cercana desde la fecha del gasto), que se toma como ese pago: así «Me lo ha pagado» no
+  cuenta doble (lo apuntado antes, cuando «Me lo ha pagado» creaba la entrada).
+  Estadísticas tiene la sección «Lo que te pagan otros» (por persona: resumen y tabla mes a mes, el mes elegido
+  resaltado; el nombre lleva a Personas; sale aunque no haya deudas). No está en los datos de la IA.
+  - **Pestaña Personas** (lo pidió el usuario: «un apartado aparte», con las personas registradas, renombrarlas y una
+    descripción). Entre Cuentas y Ajustes (en móvil, 7 pestañas abajo); Estadísticas conserva un resumen (el usuario lo pidió
+    también allí). Fichas `Datos.personas` (`FichaPersona`: nombre, notas = descripción, contacto) en la **hoja Personas**
+    (A1 = PERSONA; PERSONA, DESCRIPCIÓN, CONTACTO; una por fila desde la 2; se crea con la primera; si A1 trae otra
+    cosa no se toca). `conTodas`: las fichas y, detrás, una vacía por cada nombre que sale en un movimiento sin ficha
+    (al abrir y al guardar, así toda persona acaba en la hoja). Los movimientos la nombran por el nombre: al renombrar,
+    `renombrarPersona` lo cambia en todos (también dentro de sumas; lo que no cambia sigue siendo el mismo objeto).
+    Nombre repetido (sin mayúsculas ni tildes) no vale. Eliminar solo si no tiene movimientos. Al abrir una: lo que le
+    has sacado, tabla mes a mes y sus movimientos de todas las cuentas («Ver cuenta»). La pastilla de la persona en
+    una cuenta lleva a su página. «Lo paga» / «De parte de» es un desplegable (lo pidió el usuario) con «Nadie», las fichas y «+ Otra persona…», que lo cambia por un campo de texto (con «Elegir de la lista» para volver); el nombre nuevo tiene ficha sola (`conTodas`). La abierta la guarda `App` (`personaAbierta`).
 - **Compartir una deuda** (lo pidió el usuario: «cómo va» con el desglose): botón «Compartir» en la deuda abierta. Texto
   plano (`textoCompartir`; *asteriscos* = negrita en WhatsApp): título motivo · quién, prestado, devuelto (%), lo que
   queda y cada movimiento en orden de fecha con tipo neutro (Préstamo/Devolución, se lee bien desde los dos lados),
@@ -199,6 +234,9 @@ Chrome headless a 1280 y 390 px (traspasar, ver en origen y destino, «Ver trasp
 Traspasos pendientes (2026-12-08): test (saldo/pendiente/previsto de las dos, hoja, ida y vuelta, copia escrita a mano)
 y recorrido a 1280 y 390 px (traspaso pendiente en un cargo, verlo en destino, pasar el cargo al saldo). «Desde la
 cuenta»: recorrido a 1280 y 390 px (añadir desde otra, editarlo desde la de destino, pendiente) sin errores.
+Personas (2026-12-08): test (hoja Personas, fichas de nombres sin ficha, ida y vuelta, renombrar dentro de sumas,
+filas de antes borradas) y recorrido a 1280 y 390 px (gasto con «Lo paga», «Me lo ha pagado», pastilla → su página,
+renombrar con descripción y contacto, nombre repetido, persona sin movimientos) sin errores ni scroll horizontal.
 Compartir (2026-12-07): test del texto (orden, quedaba, notas, sin estimación, inglés) y recorrido a 1280 y 390 px (abrir,
 quitar notas, copiar al portapapeles). **Sin probar el menú de compartir de un móvil real.** Con `bun run dev`, la
 barra de Astro tapa las pestañas de abajo en móvil (en Playwright, `dispatchEvent('click')`).
